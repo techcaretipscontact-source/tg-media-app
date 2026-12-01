@@ -1,0 +1,175 @@
+package com.tgmedia.app.ui.channel
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.tgmedia.app.telegram.ChannelRepository
+import com.tgmedia.app.telegram.ChannelState
+import com.tgmedia.app.telegram.MediaItem
+import com.tgmedia.app.telegram.TelegramAuth
+import java.text.DateFormat
+import java.util.Date
+
+@Composable
+fun ChannelScreen(modifier: Modifier = Modifier) {
+    val state by ChannelRepository.state.collectAsState()
+
+    LaunchedEffect(Unit) { ChannelRepository.connect() }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val title = (state as? ChannelState.Ready)?.title ?: "TG Media"
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = { ChannelRepository.connect() }) { Text("Refresh") }
+            TextButton(onClick = { TelegramAuth.logout() }) { Text("Logout") }
+        }
+
+        when (val s = state) {
+            is ChannelState.Idle, is ChannelState.Loading -> CenterBox { CircularProgressIndicator() }
+            is ChannelState.NotFound -> CenterBox {
+                Text("Channel not found. The channel name in this build may be wrong.")
+            }
+            is ChannelState.NotMember -> CenterBox {
+                Text("You must be a member of the channel to view its media. Join the channel in Telegram, then tap Refresh.")
+            }
+            is ChannelState.Failed -> CenterBox {
+                Text(s.message, color = MaterialTheme.colorScheme.error)
+            }
+            is ChannelState.Ready -> ReadyList(s)
+        }
+    }
+}
+
+@Composable
+private fun CenterBox(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) { content() }
+}
+
+@Composable
+private fun ReadyList(s: ChannelState.Ready) {
+    if (s.items.isEmpty() && s.endReached) {
+        CenterBox { Text("No photos or videos in this channel yet.") }
+        return
+    }
+    if (s.items.isEmpty()) {
+        CenterBox {
+            if (s.error != null) {
+                Text(s.error, color = MaterialTheme.colorScheme.error)
+            } else {
+                CircularProgressIndicator()
+            }
+        }
+        return
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (s.protectedContent) {
+            item {
+                Text(
+                    "This channel restricts saving content. Downloads will be disabled.",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        itemsIndexed(s.items, key = { _, it -> it.messageId }) { index, item ->
+            MediaRow(item)
+            if (index == s.items.lastIndex && !s.endReached) {
+                LaunchedEffect(s.items.size) { ChannelRepository.loadMore() }
+            }
+        }
+        item {
+            Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                if (s.loadingMore) {
+                    CircularProgressIndicator()
+                } else if (s.error != null) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(s.error, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { ChannelRepository.loadMore() }) { Text("Retry") }
+                    }
+                } else if (s.endReached) {
+                    Text("End of list", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaRow(item: MediaItem) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            val kind = if (item.isVideo) "VIDEO " + formatDuration(item.durationSec) else "PHOTO"
+            Text(kind, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            if (item.caption.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(item.caption, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.height(4.dp))
+            val size = if (item.sizeBytes > 0) " | " + formatSize(item.sizeBytes) else ""
+            Text(
+                formatDate(item.date) + size,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+private fun formatDate(seconds: Int): String {
+    val f = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+    return f.format(Date(seconds.toLong() * 1000L))
+}
+
+private fun formatDuration(sec: Int): String {
+    val m = sec / 60
+    val s = sec % 60
+    return String.format("%d:%02d", m, s)
+}
+
+private fun formatSize(bytes: Long): String {
+    val kb = 1024.0
+    val mb = kb * 1024
+    val gb = mb * 1024
+    return when {
+        bytes >= gb -> String.format("%.2f GB", bytes / gb)
+        bytes >= mb -> String.format("%.1f MB", bytes / mb)
+        else -> String.format("%.0f KB", bytes / kb)
+    }
+}
