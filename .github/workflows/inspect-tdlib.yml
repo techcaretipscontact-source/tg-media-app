@@ -1,0 +1,39 @@
+name: Inspect and Release TDLib
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download TDLib artifact from last successful build
+        run: |
+          RUN_ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-tdlib.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          echo "Run ID: $RUN_ID"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -n tdlib-android -D dl
+          ls -lh dl
+
+      - name: List contents of tdlib.zip
+        run: |
+          unzip -l dl/tdlib.zip | head -100
+          mkdir -p x && unzip -q dl/tdlib.zip -d x
+          echo "---- .so files ----"
+          find x -name "*.so" -exec ls -lh {} \;
+          echo "---- java files ----"
+          find x -name "*.java" -exec ls -lh {} \;
+
+      - name: Publish tdlib.zip as a release asset
+        run: |
+          gh release create tdlib-android-build dl/tdlib.zip \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "TDLib Android build" \
+            --notes "Official TDLib built from tdlib/td via example/android Docker method" \
+          || gh release upload tdlib-android-build dl/tdlib.zip --clobber --repo "$GITHUB_REPOSITORY"
