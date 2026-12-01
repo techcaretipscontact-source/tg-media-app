@@ -1,0 +1,43 @@
+name: Show TDLib API 2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  show:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download TDLib from release
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d x
+
+      - name: Show channel classes
+        run: |
+          F=x/tdlib/java/org/drinkless/tdlib/TdApi.java
+          for C in SearchPublicChat CheckChatInviteLink ChatInviteLinkInfo JoinChatByInviteLink GetChat Chat GetChatMember ChatMember ChatMemberStatusMember ChatMemberStatusLeft ChatMemberStatusBanned ChatMemberStatusCreator ChatMemberStatusAdministrator ChatMemberStatusRestricted MessageSenderUser MessageSenderChat; do
+            echo "=== $C ==="
+            awk -v c="$C" '$0 ~ "public static class "c" extends" {p=1} p {print} p && /public int getConstructor/ {exit}' $F | grep "public" | grep -vE "getConstructor|CONSTRUCTOR|\("
+          done
+
+      - name: Show message and media classes
+        run: |
+          F=x/tdlib/java/org/drinkless/tdlib/TdApi.java
+          for C in GetChatHistory SearchChatMessages SearchMessagesFilterVideo SearchMessagesFilterPhoto SearchMessagesFilterPhotoAndVideo FoundChatMessages Messages Message MessageVideo MessagePhoto Video Photo PhotoSize Thumbnail File LocalFile RemoteFile FormattedText; do
+            echo "=== $C ==="
+            awk -v c="$C" '$0 ~ "public static class "c" extends" {p=1} p {print} p && /public int getConstructor/ {exit}' $F | grep "public" | grep -vE "getConstructor|CONSTRUCTOR|\("
+          done
+
+      - name: Show download classes
+        run: |
+          F=x/tdlib/java/org/drinkless/tdlib/TdApi.java
+          for C in DownloadFile ReadFilePart FilePart CancelDownloadFile UpdateFile UpdateNewMessage UpdateDeleteMessages UpdateMessageContent; do
+            echo "=== $C ==="
+            awk -v c="$C" '$0 ~ "public static class "c" extends" {p=1} p {print} p && /public int getConstructor/ {exit}' $F | grep "public" | grep -vE "getConstructor|CONSTRUCTOR|\("
+          done
