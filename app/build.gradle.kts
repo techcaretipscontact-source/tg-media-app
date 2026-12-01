@@ -6,6 +6,7 @@ plugins {
 
 val tgApiId: Int = System.getenv("TG_API_ID")?.trim()?.toIntOrNull() ?: 0
 val tgApiHash: String = System.getenv("TG_API_HASH")?.trim() ?: ""
+val tgChannel: String = (System.getenv("TG_CHANNEL")?.trim() ?: "").removePrefix("@")
 
 android {
     namespace = "com.tgmedia.app"
@@ -15,11 +16,12 @@ android {
         applicationId = "com.tgmedia.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
 
         buildConfigField("int", "TG_API_ID", tgApiId.toString())
         buildConfigField("String", "TG_API_HASH", "\"" + tgApiHash + "\"")
+        buildConfigField("String", "TG_CHANNEL", "\"" + tgChannel + "\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a")

@@ -112,7 +112,7 @@ object TelegramAuth {
             "en",
             Build.MODEL,
             Build.VERSION.RELEASE,
-            "0.2.0"
+            "0.3.0"
         )
         send(params)
     }
@@ -123,6 +123,16 @@ object TelegramAuth {
                 _error.value = friendly(r)
             }
         })
+    }
+
+    /** Generic request for other parts of the app. Result is null if TDLib is not ready. */
+    fun request(f: TdApi.Function<*>, onResult: (TdApi.Object?) -> Unit) {
+        val c = client
+        if (c == null) {
+            onResult(null)
+            return
+        }
+        c.send(f, Client.ResultHandler { r -> onResult(r) })
     }
 
     private fun friendly(e: TdApi.Error): String {
@@ -154,6 +164,7 @@ object TelegramAuth {
 
     fun logout() {
         _error.value = null
+        ChannelRepository.reset()
         send(TdApi.LogOut())
     }
 }
