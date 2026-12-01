@@ -1,0 +1,30 @@
+name: Build TDLib
+
+on:
+  workflow_dispatch:
+
+jobs:
+  tdlib:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Get official TDLib source
+        uses: actions/checkout@v4
+        with:
+          repository: tdlib/td
+          path: td
+
+      - name: Build TDLib for Android (official Docker method)
+        working-directory: td/example/android
+        run: docker build --output ../../../tdlib-out .
+
+      - name: Show result
+        run: |
+          find tdlib-out -maxdepth 3 | head -80
+          du -sh tdlib-out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tdlib-android
+          path: tdlib-out
+          retention-days: 14
