@@ -1,0 +1,32 @@
+name: Show TDLib API
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  show:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download TDLib from release
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d x
+          ls -lh x/tdlib
+
+      - name: Show Client methods
+        run: |
+          grep -E "public" x/tdlib/java/org/drinkless/tdlib/Client.java | head -40
+
+      - name: Show login classes
+        run: |
+          F=x/tdlib/java/org/drinkless/tdlib/TdApi.java
+          for C in SetTdlibParameters SetAuthenticationPhoneNumber CheckAuthenticationCode CheckAuthenticationPassword LogOut UpdateAuthorizationState AuthorizationStateWaitTdlibParameters AuthorizationStateWaitPhoneNumber AuthorizationStateWaitCode AuthorizationStateWaitPassword AuthorizationStateReady AuthorizationStateLoggingOut AuthorizationStateClosed; do
+            echo "=== $C ==="
+            awk -v c="$C" '$0 ~ "public static class "c" extends" {p=1} p {print} p && /public int getConstructor/ {exit}' $F | grep "public" | grep -vE "getConstructor|CONSTRUCTOR"
+          done
