@@ -1,0 +1,159 @@
+package com.tgmedia.app.telegram
+
+import android.content.Context
+import android.os.Build
+import com.tgmedia.app.BuildConfig
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.drinkless.tdlib.Client
+import org.drinkless.tdlib.TdApi
+import java.io.File
+
+sealed interface AuthState {
+    data object Starting : AuthState
+    data object WaitPhone : AuthState
+    data object WaitCode : AuthState
+    data class WaitPassword(val hint: String) : AuthState
+    data object Ready : AuthState
+    data object LoggingOut : AuthState
+    data class Unsupported(val name: String) : AuthState
+    data class Failed(val message: String) : AuthState
+}
+
+object TelegramAuth {
+    private val _state = MutableStateFlow<AuthState>(AuthState.Starting)
+    val state: StateFlow<AuthState> = _state.asStateFlow()
+
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
+
+    private var client: Client? = null
+    private var started = false
+    private lateinit var appContext: Context
+
+    @Synchronized
+    fun start(context: Context) {
+        if (started) return
+        started = true
+        appContext = context.applicationContext
+        createClient()
+    }
+
+    private fun createClient() {
+        try {
+            client = Client.create(
+                Client.ResultHandler { obj -> onUpdate(obj) },
+                Client.ExceptionHandler { e -> fail(e) },
+                Client.ExceptionHandler { e -> fail(e) }
+            )
+        } catch (t: Throwable) {
+            _state.value = AuthState.Failed("TDLib could not start: " + t.message)
+        }
+    }
+
+    private fun fail(e: Throwable) {
+        _error.value = "Internal error: " + e.message
+    }
+
+    private fun onUpdate(obj: TdApi.Object) {
+        if (obj is TdApi.UpdateAuthorizationState) {
+            handleAuth(obj.authorizationState)
+        }
+    }
+
+    private fun handleAuth(s: TdApi.AuthorizationState) {
+        when (s) {
+            is TdApi.AuthorizationStateWaitTdlibParameters -> sendParameters()
+            is TdApi.AuthorizationStateWaitPhoneNumber -> {
+                _error.value = null
+                _state.value = AuthState.WaitPhone
+            }
+            is TdApi.AuthorizationStateWaitCode -> {
+                _error.value = null
+                _state.value = AuthState.WaitCode
+            }
+            is TdApi.AuthorizationStateWaitPassword -> {
+                _error.value = null
+                _state.value = AuthState.WaitPassword(s.passwordHint ?: "")
+            }
+            is TdApi.AuthorizationStateReady -> {
+                _error.value = null
+                _state.value = AuthState.Ready
+            }
+            is TdApi.AuthorizationStateLoggingOut -> {
+                _state.value = AuthState.LoggingOut
+            }
+            is TdApi.AuthorizationStateClosed -> {
+                client = null
+                _state.value = AuthState.Starting
+                Thread { createClient() }.start()
+            }
+            else -> _state.value = AuthState.Unsupported(s.javaClass.simpleName)
+        }
+    }
+
+    private fun sendParameters() {
+        if (BuildConfig.TG_API_ID == 0 || BuildConfig.TG_API_HASH.isEmpty()) {
+            _state.value = AuthState.Failed("API ID / API Hash missing in this build")
+            return
+        }
+        val params = TdApi.SetTdlibParameters(
+            false,
+            File(appContext.filesDir, "tdlib").absolutePath,
+            File(appContext.filesDir, "tdfiles").absolutePath,
+            ByteArray(0),
+            true,
+            true,
+            true,
+            false,
+            BuildConfig.TG_API_ID,
+            BuildConfig.TG_API_HASH,
+            "en",
+            Build.MODEL,
+            Build.VERSION.RELEASE,
+            "0.2.0"
+        )
+        send(params)
+    }
+
+    private fun send(f: TdApi.Function<*>) {
+        client?.send(f, Client.ResultHandler { r ->
+            if (r is TdApi.Error) {
+                _error.value = friendly(r)
+            }
+        })
+    }
+
+    private fun friendly(e: TdApi.Error): String {
+        val m = e.message ?: ""
+        return when {
+            m.contains("PHONE_NUMBER_INVALID") -> "Invalid phone number. Use country code, e.g. +91..."
+            m.contains("PHONE_CODE_INVALID") -> "Wrong code. Please try again."
+            m.contains("PHONE_CODE_EXPIRED") -> "Code expired. Please request a new one."
+            m.contains("PASSWORD_HASH_INVALID") -> "Wrong two-step verification password."
+            m.contains("FLOOD_WAIT") || e.code == 429 -> "Too many attempts. Wait a while and try again. ($m)"
+            else -> m + " (" + e.code + ")"
+        }
+    }
+
+    fun submitPhone(phone: String) {
+        _error.value = null
+        send(TdApi.SetAuthenticationPhoneNumber(phone, null))
+    }
+
+    fun submitCode(code: String) {
+        _error.value = null
+        send(TdApi.CheckAuthenticationCode(code))
+    }
+
+    fun submitPassword(password: String) {
+        _error.value = null
+        send(TdApi.CheckAuthenticationPassword(password))
+    }
+
+    fun logout() {
+        _error.value = null
+        send(TdApi.LogOut())
+    }
+}
