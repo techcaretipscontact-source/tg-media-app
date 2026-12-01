@@ -20,6 +20,7 @@ jobs:
 
       - name: Show channel classes
         run: |
+          set +e
           F=x/tdlib/java/org/drinkless/tdlib/TdApi.java
           for C in SearchPublicChat CheckChatInviteLink ChatInviteLinkInfo JoinChatByInviteLink GetChat Chat GetChatMember ChatMember ChatMemberStatusMember ChatMemberStatusLeft ChatMemberStatusBanned ChatMemberStatusCreator ChatMemberStatusAdministrator ChatMemberStatusRestricted MessageSenderUser MessageSenderChat; do
             echo "=== $C ==="
@@ -28,6 +29,7 @@ jobs:
 
       - name: Show message and media classes
         run: |
+          set +e
           F=x/tdlib/java/org/drinkless/tdlib/TdApi.java
           for C in GetChatHistory SearchChatMessages SearchMessagesFilterVideo SearchMessagesFilterPhoto SearchMessagesFilterPhotoAndVideo FoundChatMessages Messages Message MessageVideo MessagePhoto Video Photo PhotoSize Thumbnail File LocalFile RemoteFile FormattedText; do
             echo "=== $C ==="
@@ -36,6 +38,7 @@ jobs:
 
       - name: Show download classes
         run: |
+          set +e
           F=x/tdlib/java/org/drinkless/tdlib/TdApi.java
           for C in DownloadFile ReadFilePart FilePart CancelDownloadFile UpdateFile UpdateNewMessage UpdateDeleteMessages UpdateMessageContent; do
             echo "=== $C ==="
