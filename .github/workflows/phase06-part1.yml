@@ -1,0 +1,301 @@
+name: Phase 06 Part 1 (playlist, resume position)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write data layer additions
+        run: |
+          mkdir -p app/src/main/java/com/tgmedia/app/telegram app/src/main/java/com/tgmedia/app/player
+
+          cat > app/src/main/java/com/tgmedia/app/telegram/ChannelRepository.kt <<'EOF'
+          package com.tgmedia.app.telegram
+
+          import com.tgmedia.app.BuildConfig
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import kotlinx.coroutines.flow.update
+          import org.drinkless.tdlib.TdApi
+          import java.util.concurrent.atomic.AtomicBoolean
+
+          data class MediaItem(
+              val messageId: Long,
+              val isVideo: Boolean,
+              val caption: String,
+              val date: Int,
+              val sizeBytes: Long,
+              val durationSec: Int,
+              val canBeSaved: Boolean,
+              val videoFileId: Int,
+              val photoFileId: Int
+          )
+
+          sealed interface ChannelState {
+              data object Idle : ChannelState
+              data object Loading : ChannelState
+              data object NotFound : ChannelState
+              data object NotMember : ChannelState
+              data class Failed(val message: String) : ChannelState
+              data class Ready(
+                  val title: String,
+                  val protectedContent: Boolean,
+                  val items: List<MediaItem>,
+                  val loadingMore: Boolean,
+                  val endReached: Boolean,
+                  val error: String?
+              ) : ChannelState
+          }
+
+          object ChannelRepository {
+              private val _state = MutableStateFlow<ChannelState>(ChannelState.Idle)
+              val state: StateFlow<ChannelState> = _state.asStateFlow()
+
+              private const val PAGE_SIZE = 30
+
+              @Volatile private var generation = 0
+              private var chatId = 0L
+              private var nextFrom = 0L
+              private var reachedEnd = false
+              private val busy = AtomicBoolean(false)
+
+              fun reset() {
+                  generation++
+                  busy.set(false)
+                  chatId = 0L
+                  nextFrom = 0L
+                  reachedEnd = false
+                  _state.value = ChannelState.Idle
+              }
+
+              /** Snapshot of playable videos in current list order, for next/previous navigation. */
+              fun videoItems(): List<MediaItem> {
+                  val s = _state.value
+                  return if (s is ChannelState.Ready) {
+                      s.items.filter { it.isVideo && it.videoFileId != 0 }
+                  } else emptyList()
+              }
+
+              fun connect() {
+                  reset()
+                  val gen = generation
+                  _state.value = ChannelState.Loading
+                  val username = BuildConfig.TG_CHANNEL.trim().removePrefix("@")
+                  if (username.isEmpty()) {
+                      _state.value = ChannelState.Failed("Channel is not configured in this build")
+                      return
+                  }
+                  TelegramAuth.request(TdApi.SearchPublicChat(username)) { r ->
+                      if (gen != generation) return@request
+                      when (r) {
+                          is TdApi.Chat -> checkMembership(gen, r)
+                          is TdApi.Error -> {
+                              val m = r.message ?: ""
+                              _state.value = if (r.code == 400 || m.contains("USERNAME")) {
+                                  ChannelState.NotFound
+                              } else {
+                                  ChannelState.Failed(m + " (" + r.code + ")")
+                              }
+                          }
+                          else -> _state.value = ChannelState.Failed("Could not reach Telegram. Check your connection and tap Refresh.")
+                      }
+                  }
+              }
+
+              private fun checkMembership(gen: Int, chat: TdApi.Chat) {
+                  TelegramAuth.request(TdApi.GetMe()) { u ->
+                      if (gen != generation) return@request
+                      if (u !is TdApi.User) {
+                          _state.value = ChannelState.Failed("Could not read your Telegram profile")
+                          return@request
+                      }
+                      val sender = TdApi.MessageSenderUser(u.id)
+                      TelegramAuth.request(TdApi.GetChatMember(chat.id, sender)) { r ->
+                          if (gen != generation) return@request
+                          when (r) {
+                              is TdApi.ChatMember -> {
+                                  if (isMember(r.status)) {
+                                      chatId = chat.id
+                                      _state.value = ChannelState.Ready(
+                                          title = chat.title ?: "Channel",
+                                          protectedContent = chat.hasProtectedContent,
+                                          items = emptyList(),
+                                          loadingMore = false,
+                                          endReached = false,
+                                          error = null
+                                      )
+                                      loadMore()
+                                  } else {
+                                      _state.value = ChannelState.NotMember
+                                  }
+                              }
+                              is TdApi.Error -> {
+                                  _state.value = if (r.code == 400) {
+                                      ChannelState.NotMember
+                                  } else {
+                                      ChannelState.Failed((r.message ?: "") + " (" + r.code + ")")
+                                  }
+                              }
+                              else -> _state.value = ChannelState.Failed("Could not reach Telegram. Check your connection and tap Refresh.")
+                          }
+                      }
+                  }
+              }
+
+              private fun isMember(s: TdApi.ChatMemberStatus): Boolean {
+                  return when (s) {
+                      is TdApi.ChatMemberStatusMember -> true
+                      is TdApi.ChatMemberStatusAdministrator -> true
+                      is TdApi.ChatMemberStatusCreator -> s.isMember
+                      is TdApi.ChatMemberStatusRestricted -> s.isMember
+                      else -> false
+                  }
+              }
+
+              fun loadMore() {
+                  val gen = generation
+                  if (_state.value !is ChannelState.Ready) return
+                  if (reachedEnd) return
+                  if (!busy.compareAndSet(false, true)) return
+                  _state.update { cur ->
+                      if (cur is ChannelState.Ready) cur.copy(loadingMore = true, error = null) else cur
+                  }
+                  val query = TdApi.SearchChatMessages(
+                      chatId,
+                      null,
+                      "",
+                      null,
+                      nextFrom,
+                      0,
+                      PAGE_SIZE,
+                      TdApi.SearchMessagesFilterPhotoAndVideo()
+                  )
+                  TelegramAuth.request(query) { r ->
+                      if (gen != generation) return@request
+                      when (r) {
+                          is TdApi.FoundChatMessages -> {
+                              val newItems = r.messages.mapNotNull { toItem(it) }
+                              nextFrom = r.nextFromMessageId
+                              val end = nextFrom == 0L || r.messages.isEmpty()
+                              reachedEnd = end
+                              _state.update { cur ->
+                                  if (cur is ChannelState.Ready) {
+                                      cur.copy(
+                                          items = cur.items + newItems,
+                                          loadingMore = false,
+                                          endReached = end,
+                                          error = null
+                                      )
+                                  } else cur
+                              }
+                          }
+                          is TdApi.Error -> {
+                              val msg = (r.message ?: "") + " (" + r.code + ")"
+                              _state.update { cur ->
+                                  if (cur is ChannelState.Ready) cur.copy(loadingMore = false, error = msg) else cur
+                              }
+                          }
+                          else -> _state.update { cur ->
+                              if (cur is ChannelState.Ready) cur.copy(loadingMore = false, error = "No response. Check your connection.") else cur
+                          }
+                      }
+                      busy.set(false)
+                  }
+              }
+
+              private fun toItem(m: TdApi.Message): MediaItem? {
+                  val c = m.content
+                  return when (c) {
+                      is TdApi.MessageVideo -> MediaItem(
+                          messageId = m.id,
+                          isVideo = true,
+                          caption = c.caption?.text ?: "",
+                          date = m.date,
+                          sizeBytes = sizeOf(c.video?.video),
+                          durationSec = c.video?.duration ?: 0,
+                          canBeSaved = m.canBeSaved,
+                          videoFileId = c.video?.video?.id ?: 0,
+                          photoFileId = 0
+                      )
+                      is TdApi.MessagePhoto -> {
+                          val sizes = c.photo?.sizes
+                          val best = sizes?.maxByOrNull { it.width.toLong() * it.height.toLong() }
+                          MediaItem(
+                              messageId = m.id,
+                              isVideo = false,
+                              caption = c.caption?.text ?: "",
+                              date = m.date,
+                              sizeBytes = sizeOf(best?.photo),
+                              durationSec = 0,
+                              canBeSaved = m.canBeSaved,
+                              videoFileId = 0,
+                              photoFileId = best?.photo?.id ?: 0
+                          )
+                      }
+                      else -> null
+                  }
+              }
+
+              private fun sizeOf(f: TdApi.File?): Long {
+                  if (f == null) return 0L
+                  return maxOf(f.size, f.expectedSize)
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/tgmedia/app/player/PlaybackPositionStore.kt <<'EOF'
+          package com.tgmedia.app.player
+
+          import android.content.Context
+          import android.content.SharedPreferences
+
+          /**
+           * Remembers the last playback position (ms) per Telegram fileId, so playback
+           * can resume where it left off. Positions very close to the end are not saved,
+           * so a finished video restarts from the beginning next time.
+           */
+          object PlaybackPositionStore {
+              private const val PREFS = "playback_positions"
+              private lateinit var prefs: SharedPreferences
+
+              fun init(context: Context) {
+                  if (!::prefs.isInitialized) {
+                      prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                  }
+              }
+
+              fun get(fileId: Int): Long {
+                  if (!::prefs.isInitialized) return 0L
+                  return prefs.getLong("pos_$fileId", 0L)
+              }
+
+              fun save(fileId: Int, positionMs: Long, durationMs: Long) {
+                  if (!::prefs.isInitialized) return
+                  val nearEnd = durationMs > 0 && positionMs > durationMs - 5000
+                  val e = prefs.edit()
+                  if (positionMs < 3000 || nearEnd) {
+                      e.remove("pos_$fileId")
+                  } else {
+                      e.putLong("pos_$fileId", positionMs)
+                  }
+                  e.apply()
+              }
+          }
+          EOF
+
+      - name: Commit files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Phase 06 part 1: playlist snapshot and resume position store"
+          git push
