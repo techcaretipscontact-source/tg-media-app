@@ -1,6 +1,5 @@
 package com.tgmedia.app.ui.channel
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +35,8 @@ import java.util.Date
 @Composable
 fun ChannelScreen(
     modifier: Modifier = Modifier,
-    onOpenVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit
+    onOpenVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit,
+    onStreamVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit
 ) {
     val state by ChannelRepository.state.collectAsState()
 
@@ -70,7 +70,7 @@ fun ChannelScreen(
             is ChannelState.Failed -> CenterBox {
                 Text(s.message, color = MaterialTheme.colorScheme.error)
             }
-            is ChannelState.Ready -> ReadyList(s, onOpenVideo)
+            is ChannelState.Ready -> ReadyList(s, onOpenVideo, onStreamVideo)
         }
     }
 }
@@ -86,7 +86,8 @@ private fun CenterBox(content: @Composable () -> Unit) {
 @Composable
 private fun ReadyList(
     s: ChannelState.Ready,
-    onOpenVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit
+    onOpenVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit,
+    onStreamVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit
 ) {
     if (s.items.isEmpty() && s.endReached) {
         CenterBox { Text("No photos or videos in this channel yet.") }
@@ -117,7 +118,7 @@ private fun ReadyList(
             }
         }
         itemsIndexed(s.items, key = { _, it -> it.messageId }) { index, item ->
-            MediaRow(item, onOpenVideo)
+            MediaRow(item, onOpenVideo, onStreamVideo)
             if (index == s.items.lastIndex && !s.endReached) {
                 LaunchedEffect(s.items.size) { ChannelRepository.loadMore() }
             }
@@ -142,16 +143,11 @@ private fun ReadyList(
 @Composable
 private fun MediaRow(
     item: MediaItem,
-    onOpenVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit
+    onOpenVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit,
+    onStreamVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit
 ) {
-    val clickable = item.isVideo && item.videoFileId != 0
-    var base = Modifier.fillMaxWidth() as Modifier
-    if (clickable) {
-        base = base.clickable {
-            onOpenVideo(item.videoFileId, item.sizeBytes, item.caption.ifBlank { "Video" })
-        }
-    }
-    Card(modifier = base) {
+    val isPlayableVideo = item.isVideo && item.videoFileId != 0
+    Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
             val kind = if (item.isVideo) "VIDEO " + formatDuration(item.durationSec) else "PHOTO"
             Text(kind, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -165,9 +161,16 @@ private fun MediaRow(
                 formatDate(item.date) + size,
                 style = MaterialTheme.typography.bodySmall
             )
-            if (clickable) {
-                Spacer(Modifier.height(4.dp))
-                Text("Tap to play", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            if (isPlayableVideo) {
+                Spacer(Modifier.height(8.dp))
+                Row {
+                    TextButton(onClick = {
+                        onOpenVideo(item.videoFileId, item.sizeBytes, item.caption.ifBlank { "Video" })
+                    }) { Text("Download & play (reliable)") }
+                    TextButton(onClick = {
+                        onStreamVideo(item.videoFileId, item.sizeBytes, item.caption.ifBlank { "Video" })
+                    }) { Text("Stream (experimental)") }
+                }
             }
         }
     }

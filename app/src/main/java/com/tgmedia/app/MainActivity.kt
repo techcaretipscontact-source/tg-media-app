@@ -19,11 +19,13 @@ import com.tgmedia.app.telegram.TelegramAuth
 import com.tgmedia.app.ui.auth.AuthScreen
 import com.tgmedia.app.ui.channel.ChannelScreen
 import com.tgmedia.app.ui.player.PlayerScreen
+import com.tgmedia.app.ui.player.StreamingPlayerScreen
 import com.tgmedia.app.ui.theme.TGMediaTheme
 
 sealed class Screen {
     data object ChannelList : Screen()
-    data class Player(val fileId: Int, val sizeBytes: Long, val title: String) : Screen()
+    data class DownloadPlayer(val fileId: Int, val sizeBytes: Long, val title: String) : Screen()
+    data class StreamPlayer(val fileId: Int, val sizeBytes: Long, val title: String) : Screen()
 }
 
 class MainActivity : ComponentActivity() {
@@ -44,13 +46,24 @@ class MainActivity : ComponentActivity() {
                     if (auth is AuthState.Ready) {
                         when (val s = screen) {
                             is Screen.ChannelList -> ChannelScreen(
-                                modifier = Modifier.padding(padding)
-                            ) { fileId, sizeBytes, title ->
-                                screen = Screen.Player(fileId, sizeBytes, title)
-                            }
-                            is Screen.Player -> PlayerScreen(
+                                modifier = Modifier.padding(padding),
+                                onOpenVideo = { fileId, sizeBytes, title ->
+                                    screen = Screen.DownloadPlayer(fileId, sizeBytes, title)
+                                },
+                                onStreamVideo = { fileId, sizeBytes, title ->
+                                    screen = Screen.StreamPlayer(fileId, sizeBytes, title)
+                                }
+                            )
+                            is Screen.DownloadPlayer -> PlayerScreen(
                                 fileId = s.fileId,
                                 totalSizeHint = s.sizeBytes,
+                                title = s.title,
+                                onBack = { screen = Screen.ChannelList },
+                                modifier = Modifier.padding(padding)
+                            )
+                            is Screen.StreamPlayer -> StreamingPlayerScreen(
+                                fileId = s.fileId,
+                                sizeHint = s.sizeBytes,
                                 title = s.title,
                                 onBack = { screen = Screen.ChannelList },
                                 modifier = Modifier.padding(padding)
