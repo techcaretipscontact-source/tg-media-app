@@ -4,9 +4,9 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.net.Uri
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.AnimatedVisibility as AnimVisible
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -319,14 +319,14 @@ fun StreamingPlayerScreen(
                     Text("Volume " + it, color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp))
                 }
 
-                AnimatedVisibility(
+                AnimVisible(
                     visible = showRewindPulse,
                     modifier = Modifier.align(Alignment.CenterStart).padding(start = 32.dp),
                     enter = fadeIn(), exit = fadeOut()
                 ) {
                     Icon(Icons.Filled.Replay10, contentDescription = null, tint = Color.White, modifier = Modifier.size(48.dp))
                 }
-                AnimatedVisibility(
+                AnimVisible(
                     visible = showForwardPulse,
                     modifier = Modifier.align(Alignment.CenterEnd).padding(end = 32.dp),
                     enter = fadeIn(), exit = fadeOut()
@@ -334,7 +334,7 @@ fun StreamingPlayerScreen(
                     Icon(Icons.Filled.Forward10, contentDescription = null, tint = Color.White, modifier = Modifier.size(48.dp))
                 }
 
-                AnimatedVisibility(
+                AnimVisible(
                     visible = controlsVisible && !isLocked,
                     modifier = Modifier.fillMaxSize(),
                     enter = fadeIn(), exit = fadeOut()
@@ -447,7 +447,7 @@ fun StreamingPlayerScreen(
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(formatTime(durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall)
-                                    Spacer()
+                                    androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
                                     IconButton(onClick = { isFullscreen = !isFullscreen }) {
                                         Icon(
                                             if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
@@ -461,7 +461,7 @@ fun StreamingPlayerScreen(
                     }
                 }
 
-                AnimatedVisibility(
+                AnimVisible(
                     visible = isLocked,
                     modifier = Modifier.align(Alignment.CenterStart).padding(20.dp),
                     enter = fadeIn(), exit = fadeOut()
@@ -496,9 +496,4 @@ fun StreamingPlayerScreen(
             )
         }
     }
-}
-
-@Composable
-private fun Spacer() {
-    androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
 }
