@@ -4,7 +4,7 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.net.Uri
-import android.view.WindowManager
+import android.view.View
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
@@ -37,7 +35,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +43,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.MediaItem as Media3Item
@@ -57,7 +57,6 @@ import com.tgmedia.app.player.PlaybackPositionStore
 import com.tgmedia.app.player.TelegramDataSource
 import com.tgmedia.app.telegram.MediaItem
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
 
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
@@ -70,7 +69,6 @@ fun StreamingPlayerScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
-    val scope = rememberCoroutineScope()
 
     var index by remember { mutableStateOf(startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))) }
     val current = items.getOrNull(index)
@@ -80,19 +78,35 @@ fun StreamingPlayerScreen(
     var isFullscreen by remember { mutableStateOf(false) }
     var speed by remember { mutableStateOf(1f) }
     var speedMenuOpen by remember { mutableStateOf(false) }
-    var durationMs by remember { mutableStateOf(0L) }
+    var controlsVisible by remember { mutableStateOf(true) }
     var brightnessHint by remember { mutableStateOf<Float?>(null) }
     var volumeHint by remember { mutableStateOf<Int?>(null) }
+    var volumeAccum by remember { mutableStateOf(0f) }
 
     PlaybackPositionStore.init(context)
 
     DisposableEffect(isFullscreen, activity) {
+        val win = activity?.window
+        if (win != null) {
+            val controller = WindowCompat.getInsetsController(win, win.decorView)
+            if (isFullscreen) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
         activity?.requestedOrientation = if (isFullscreen) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
-        onDispose { }
+        onDispose {
+            val w = activity?.window
+            if (w != null) {
+                WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
     }
 
     if (current == null) {
@@ -113,9 +127,6 @@ fun StreamingPlayerScreen(
             addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     isBuffering = state == Player.STATE_BUFFERING
-                    if (state == Player.STATE_READY) {
-                        durationMs = duration.coerceAtLeast(0L)
-                    }
                     if (state == Player.STATE_ENDED) {
                         if (index < items.size - 1) {
                             index += 1
@@ -180,6 +191,7 @@ fun StreamingPlayerScreen(
                     Text(playerError ?: "", color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = {
                         playerError = null
+                        isBuffering = true
                         exoPlayer.prepare()
                         exoPlayer.playWhenReady = true
                     }) {
@@ -206,22 +218,35 @@ fun StreamingPlayerScreen(
                                     } else {
                                         val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
                                         val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                        val delta = (-dragAmount / 40f).roundToInt()
-                                        if (delta != 0) {
-                                            val next = (cur + delta).coerceIn(0, max)
+                                        volumeAccum += (-dragAmount / 15f)
+                                        val step = volumeAccum.toInt()
+                                        if (step != 0) {
+                                            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                            val next = (cur + step).coerceIn(0, max)
                                             am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
                                             volumeHint = next
+                                            volumeAccum -= step
                                         }
                                     }
                                 },
                                 onDragEnd = {
                                     brightnessHint = null
                                     volumeHint = null
+                                    volumeAccum = 0f
                                 }
                             )
                         },
-                    factory = { ctx -> PlayerView(ctx).apply { player = exoPlayer } }
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            player = exoPlayer
+                            setControllerVisibilityListener(
+                                PlayerView.ControllerVisibilityListener { vis ->
+                                    controlsVisible = vis == View.VISIBLE
+                                }
+                            )
+                        }
+                    },
+                    update = { view -> view.player = exoPlayer }
                 )
 
                 if (isBuffering) {
@@ -232,7 +257,7 @@ fun StreamingPlayerScreen(
 
                 brightnessHint?.let {
                     Text(
-                        "Brightness " + (it * 100).roundToInt() + "%",
+                        "Brightness " + (it * 100).toInt() + "%",
                         color = Color.White,
                         modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
                     )
@@ -245,34 +270,36 @@ fun StreamingPlayerScreen(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                ) {
-                    IconButton(onClick = { index = (index - 1).coerceAtLeast(0) }, enabled = index > 0) {
-                        Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = Color.White)
-                    }
-                    IconButton(onClick = { index = (index + 1).coerceAtMost(items.size - 1) }, enabled = index < items.size - 1) {
-                        Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = Color.White)
-                    }
-                    Box {
-                        IconButton(onClick = { speedMenuOpen = true }) {
-                            Icon(Icons.Filled.Speed, contentDescription = "Speed", tint = Color.White)
+                if (controlsVisible) {
+                    Row(
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                    ) {
+                        IconButton(onClick = { index = (index - 1).coerceAtLeast(0) }, enabled = index > 0) {
+                            Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = Color.White)
                         }
-                        DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { speedMenuOpen = false }) {
-                            SPEEDS.forEach { sp ->
-                                DropdownMenuItem(
-                                    text = { Text(sp.toString() + "x" + if (sp == speed) "  ✓" else "") },
-                                    onClick = { speed = sp; speedMenuOpen = false }
-                                )
+                        IconButton(onClick = { index = (index + 1).coerceAtMost(items.size - 1) }, enabled = index < items.size - 1) {
+                            Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = Color.White)
+                        }
+                        Box {
+                            IconButton(onClick = { speedMenuOpen = true }) {
+                                Icon(Icons.Filled.Speed, contentDescription = "Speed", tint = Color.White)
+                            }
+                            DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { speedMenuOpen = false }) {
+                                SPEEDS.forEach { sp ->
+                                    DropdownMenuItem(
+                                        text = { Text(sp.toString() + "x" + if (sp == speed) "  ✓" else "") },
+                                        onClick = { speed = sp; speedMenuOpen = false }
+                                    )
+                                }
                             }
                         }
-                    }
-                    IconButton(onClick = { isFullscreen = !isFullscreen }) {
-                        Icon(
-                            if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                            contentDescription = "Fullscreen",
-                            tint = Color.White
-                        )
+                        IconButton(onClick = { isFullscreen = !isFullscreen }) {
+                            Icon(
+                                if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                                contentDescription = "Fullscreen",
+                                tint = Color.White
+                            )
+                        }
                     }
                 }
             }

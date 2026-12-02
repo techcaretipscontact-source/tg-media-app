@@ -11,13 +11,6 @@ import org.drinkless.tdlib.TdApi
 import java.io.IOException
 import java.io.RandomAccessFile
 
-/**
- * Experimental Media3 DataSource that reads directly from TDLib's local
- * download file while it is still being downloaded, instead of waiting
- * for the whole file. This is the part of the project that is NOT yet
- * proven reliable; the app also keeps the old "download fully, then
- * play" path as a fallback.
- */
 class TelegramDataSource(
     private val fileId: Int,
     private val sizeHint: Long
@@ -27,6 +20,11 @@ class TelegramDataSource(
     private var raf: RandomAccessFile? = null
     private var readPosition: Long = 0
     private var bytesRemaining: Long = 0
+
+    companion object {
+        private const val OPEN_TIMEOUT_MS = 8_000L
+        private const val READ_TIMEOUT_MS = 8_000L
+    }
 
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
@@ -38,7 +36,7 @@ class TelegramDataSource(
             if (r is TdApi.File) TdFileStateRegistry.update(r)
         }
 
-        val path = TdFileStateRegistry.waitForPath(fileId, 20_000)
+        val path = TdFileStateRegistry.waitForPath(fileId, OPEN_TIMEOUT_MS)
             ?: throw IOException("Telegram did not provide a local file path in time (fileId=$fileId)")
 
         val info = TdFileStateRegistry.current(fileId)
@@ -75,7 +73,7 @@ class TelegramDataSource(
             if (r is TdApi.File) TdFileStateRegistry.update(r)
         }
 
-        val available = TdFileStateRegistry.waitForBytes(fileId, readPosition, 25_000)
+        val available = TdFileStateRegistry.waitForBytes(fileId, readPosition, READ_TIMEOUT_MS)
         if (available <= 0) {
             throw IOException("Timed out waiting for Telegram to deliver data at offset $readPosition")
         }
