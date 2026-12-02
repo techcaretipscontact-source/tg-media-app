@@ -1,0 +1,556 @@
+name: Phase 03.6 Part 2 (streaming UI, build)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+      TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+    steps:
+      - name: Check secrets exist
+        run: |
+          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ] || [ -z "$TG_CHANNEL" ]; then
+            echo "ERROR: TG_API_ID, TG_API_HASH or TG_CHANNEL secret is missing"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Check part 1 was run
+        run: |
+          if [ ! -f app/src/main/java/com/tgmedia/app/player/TelegramDataSource.kt ]; then
+            echo "ERROR: Run 'Phase 03.6 Part 1' first"
+            exit 1
+          fi
+
+      - name: Ensure stable debug keystore
+        run: |
+          mkdir -p keystore
+          if [ ! -f keystore/debug.keystore ]; then
+            keytool -genkeypair -v -keystore keystore/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=TG Media Debug, OU=Dev, O=TG Media, L=Unknown, S=Unknown, C=US"
+          fi
+          grep -qxF '!keystore/debug.keystore' .gitignore || echo '!keystore/debug.keystore' >> .gitignore
+
+      - name: Write app/build.gradle.kts and UI files
+        run: |
+          mkdir -p app/src/main/java/com/tgmedia/app/ui/player app/src/main/java/com/tgmedia/app/ui/channel
+
+          cat > app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+              id("org.jetbrains.kotlin.plugin.compose")
+          }
+
+          val tgApiId: Int = System.getenv("TG_API_ID")?.trim()?.toIntOrNull() ?: 0
+          val tgApiHash: String = System.getenv("TG_API_HASH")?.trim() ?: ""
+          val tgChannel: String = (System.getenv("TG_CHANNEL")?.trim() ?: "").removePrefix("@")
+
+          android {
+              namespace = "com.tgmedia.app"
+              compileSdk = 35
+
+              defaultConfig {
+                  applicationId = "com.tgmedia.app"
+                  minSdk = 24
+                  targetSdk = 35
+                  versionCode = 5
+                  versionName = "0.5.0"
+
+                  buildConfigField("int", "TG_API_ID", tgApiId.toString())
+                  buildConfigField("String", "TG_API_HASH", "\"" + tgApiHash + "\"")
+                  buildConfigField("String", "TG_CHANNEL", "\"" + tgChannel + "\"")
+
+                  ndk {
+                      abiFilters += listOf("arm64-v8a")
+                  }
+              }
+
+              signingConfigs {
+                  create("stableDebug") {
+                      storeFile = file("../keystore/debug.keystore")
+                      storePassword = "android"
+                      keyAlias = "androiddebugkey"
+                      keyPassword = "android"
+                  }
+              }
+
+              buildTypes {
+                  debug {
+                      signingConfig = signingConfigs.getByName("stableDebug")
+                  }
+                  release {
+                      isMinifyEnabled = false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+              buildFeatures {
+                  compose = true
+                  buildConfig = true
+              }
+          }
+
+          dependencies {
+              val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
+              implementation(composeBom)
+
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.activity:activity-compose:1.9.3")
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.ui:ui-tooling-preview")
+              implementation("androidx.compose.foundation:foundation")
+              implementation("androidx.compose.material3:material3")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+              implementation("androidx.media3:media3-exoplayer:1.5.1")
+              implementation("androidx.media3:media3-ui:1.5.1")
+              implementation("androidx.media3:media3-common:1.5.1")
+              implementation("androidx.media3:media3-datasource:1.5.1")
+              implementation("androidx.media3:media3-extractor:1.5.1")
+
+              debugImplementation("androidx.compose.ui:ui-tooling")
+          }
+          EOF
+
+          cat > app/src/main/java/com/tgmedia/app/ui/player/StreamingPlayerScreen.kt <<'EOF'
+          package com.tgmedia.app.ui.player
+
+          import android.net.Uri
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.DisposableEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.viewinterop.AndroidView
+          import androidx.media3.common.PlaybackException
+          import androidx.media3.common.Player
+          import androidx.media3.common.MediaItem as Media3Item
+          import androidx.media3.exoplayer.ExoPlayer
+          import androidx.media3.exoplayer.source.ProgressiveMediaSource
+          import androidx.media3.extractor.DefaultExtractorsFactory
+          import androidx.media3.ui.PlayerView
+          import com.tgmedia.app.player.TelegramDataSource
+
+          @Composable
+          fun StreamingPlayerScreen(
+              fileId: Int,
+              sizeHint: Long,
+              title: String,
+              onBack: () -> Unit,
+              modifier: Modifier = Modifier
+          ) {
+              val context = LocalContext.current
+              var playbackLog by remember { mutableStateOf(listOf<String>()) }
+              var playerError by remember { mutableStateOf<String?>(null) }
+              var firstReadyMs by remember { mutableStateOf(-1L) }
+              val startedAt = remember { System.currentTimeMillis() }
+
+              Column(modifier = modifier.fillMaxSize()) {
+                  TextButton(onClick = onBack) { Text("Back") }
+                  Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
+                  Text(
+                      "Experimental streaming test (no full download first)",
+                      style = MaterialTheme.typography.bodySmall,
+                      modifier = Modifier.padding(horizontal = 16.dp)
+                  )
+
+                  if (playerError != null) {
+                      Text(playerError ?: "", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+                  } else {
+                      val exoPlayer = remember(fileId) {
+                          val dataSourceFactory = TelegramDataSource.Factory(fileId, sizeHint)
+                          val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory, DefaultExtractorsFactory())
+                              .createMediaSource(Media3Item.fromUri(Uri.parse("tdlib://file/" + fileId)))
+                          ExoPlayer.Builder(context).build().apply {
+                              addListener(object : Player.Listener {
+                                  override fun onPlaybackStateChanged(state: Int) {
+                                      val label = when (state) {
+                                          Player.STATE_IDLE -> "IDLE"
+                                          Player.STATE_BUFFERING -> "BUFFERING"
+                                          Player.STATE_READY -> {
+                                              if (firstReadyMs < 0) firstReadyMs = System.currentTimeMillis() - startedAt
+                                              "READY"
+                                          }
+                                          Player.STATE_ENDED -> "ENDED"
+                                          else -> "?"
+                                      }
+                                      playbackLog = (playbackLog + label).takeLast(16)
+                                  }
+                                  override fun onPlayerError(error: PlaybackException) {
+                                      playerError = (error.message ?: "Playback error") + " [" + error.errorCodeName + "]"
+                                  }
+                              })
+                              setMediaSource(mediaSource)
+                              prepare()
+                              playWhenReady = true
+                          }
+                      }
+                      DisposableEffect(exoPlayer) {
+                          onDispose { exoPlayer.release() }
+                      }
+                      AndroidView(
+                          modifier = Modifier.fillMaxWidth().height(240.dp),
+                          factory = { ctx -> PlayerView(ctx).apply { player = exoPlayer } }
+                      )
+                  }
+
+                  if (firstReadyMs >= 0) {
+                      Text("Time to first READY: " + firstReadyMs + " ms", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                  }
+                  Text(
+                      "States: " + playbackLog.joinToString(" -> "),
+                      style = MaterialTheme.typography.bodySmall,
+                      modifier = Modifier.padding(16.dp)
+                  )
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/tgmedia/app/ui/channel/ChannelScreen.kt <<'EOF'
+          package com.tgmedia.app.ui.channel
+
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.PaddingValues
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.itemsIndexed
+          import androidx.compose.material3.Card
+          import androidx.compose.material3.CircularProgressIndicator
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.collectAsState
+          import androidx.compose.runtime.getValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import com.tgmedia.app.telegram.ChannelRepository
+          import com.tgmedia.app.telegram.ChannelState
+          import com.tgmedia.app.telegram.MediaItem
+          import com.tgmedia.app.telegram.TelegramAuth
+          import java.text.DateFormat
+          import java.util.Date
+
+          @Composable
+          fun ChannelScreen(
+              modifier: Modifier = Modifier,
+              onOpenVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit,
+              onStreamVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit
+          ) {
+              val state by ChannelRepository.state.collectAsState()
+
+              LaunchedEffect(Unit) { ChannelRepository.connect() }
+
+              Column(modifier = modifier.fillMaxSize()) {
+                  Row(
+                      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                      verticalAlignment = Alignment.CenterVertically
+                  ) {
+                      val title = (state as? ChannelState.Ready)?.title ?: "TG Media"
+                      Text(
+                          text = title,
+                          style = MaterialTheme.typography.titleLarge,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                          modifier = Modifier.weight(1f)
+                      )
+                      TextButton(onClick = { ChannelRepository.connect() }) { Text("Refresh") }
+                      TextButton(onClick = { TelegramAuth.logout() }) { Text("Logout") }
+                  }
+
+                  when (val s = state) {
+                      is ChannelState.Idle, is ChannelState.Loading -> CenterBox { CircularProgressIndicator() }
+                      is ChannelState.NotFound -> CenterBox {
+                          Text("Channel not found. The channel name in this build may be wrong.")
+                      }
+                      is ChannelState.NotMember -> CenterBox {
+                          Text("You must be a member of the channel to view its media. Join the channel in Telegram, then tap Refresh.")
+                      }
+                      is ChannelState.Failed -> CenterBox {
+                          Text(s.message, color = MaterialTheme.colorScheme.error)
+                      }
+                      is ChannelState.Ready -> ReadyList(s, onOpenVideo, onStreamVideo)
+                  }
+              }
+          }
+
+          @Composable
+          private fun CenterBox(content: @Composable () -> Unit) {
+              Box(
+                  modifier = Modifier.fillMaxSize().padding(24.dp),
+                  contentAlignment = Alignment.Center
+              ) { content() }
+          }
+
+          @Composable
+          private fun ReadyList(
+              s: ChannelState.Ready,
+              onOpenVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit,
+              onStreamVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit
+          ) {
+              if (s.items.isEmpty() && s.endReached) {
+                  CenterBox { Text("No photos or videos in this channel yet.") }
+                  return
+              }
+              if (s.items.isEmpty()) {
+                  CenterBox {
+                      if (s.error != null) {
+                          Text(s.error, color = MaterialTheme.colorScheme.error)
+                      } else {
+                          CircularProgressIndicator()
+                      }
+                  }
+                  return
+              }
+              LazyColumn(
+                  modifier = Modifier.fillMaxSize(),
+                  contentPadding = PaddingValues(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                  if (s.protectedContent) {
+                      item {
+                          Text(
+                              "This channel restricts saving content. Downloads will be disabled.",
+                              color = MaterialTheme.colorScheme.error,
+                              style = MaterialTheme.typography.bodySmall
+                          )
+                      }
+                  }
+                  itemsIndexed(s.items, key = { _, it -> it.messageId }) { index, item ->
+                      MediaRow(item, onOpenVideo, onStreamVideo)
+                      if (index == s.items.lastIndex && !s.endReached) {
+                          LaunchedEffect(s.items.size) { ChannelRepository.loadMore() }
+                      }
+                  }
+                  item {
+                      Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                          if (s.loadingMore) {
+                              CircularProgressIndicator()
+                          } else if (s.error != null) {
+                              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                  Text(s.error, color = MaterialTheme.colorScheme.error)
+                                  TextButton(onClick = { ChannelRepository.loadMore() }) { Text("Retry") }
+                              }
+                          } else if (s.endReached) {
+                              Text("End of list", style = MaterialTheme.typography.bodySmall)
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun MediaRow(
+              item: MediaItem,
+              onOpenVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit,
+              onStreamVideo: (fileId: Int, sizeBytes: Long, title: String) -> Unit
+          ) {
+              val isPlayableVideo = item.isVideo && item.videoFileId != 0
+              Card(modifier = Modifier.fillMaxWidth()) {
+                  Column(modifier = Modifier.padding(12.dp)) {
+                      val kind = if (item.isVideo) "VIDEO " + formatDuration(item.durationSec) else "PHOTO"
+                      Text(kind, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                      if (item.caption.isNotBlank()) {
+                          Spacer(Modifier.height(4.dp))
+                          Text(item.caption, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                      }
+                      Spacer(Modifier.height(4.dp))
+                      val size = if (item.sizeBytes > 0) " | " + formatSize(item.sizeBytes) else ""
+                      Text(
+                          formatDate(item.date) + size,
+                          style = MaterialTheme.typography.bodySmall
+                      )
+                      if (isPlayableVideo) {
+                          Spacer(Modifier.height(8.dp))
+                          Row {
+                              TextButton(onClick = {
+                                  onOpenVideo(item.videoFileId, item.sizeBytes, item.caption.ifBlank { "Video" })
+                              }) { Text("Download & play (reliable)") }
+                              TextButton(onClick = {
+                                  onStreamVideo(item.videoFileId, item.sizeBytes, item.caption.ifBlank { "Video" })
+                              }) { Text("Stream (experimental)") }
+                          }
+                      }
+                  }
+              }
+          }
+
+          private fun formatDate(seconds: Int): String {
+              val f = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+              return f.format(Date(seconds.toLong() * 1000L))
+          }
+
+          private fun formatDuration(sec: Int): String {
+              val m = sec / 60
+              val s = sec % 60
+              return String.format("%d:%02d", m, s)
+          }
+
+          private fun formatSize(bytes: Long): String {
+              val kb = 1024.0
+              val mb = kb * 1024
+              val gb = mb * 1024
+              return when {
+                  bytes >= gb -> String.format("%.2f GB", bytes / gb)
+                  bytes >= mb -> String.format("%.1f MB", bytes / mb)
+                  else -> String.format("%.0f KB", bytes / kb)
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/tgmedia/app/MainActivity.kt <<'EOF'
+          package com.tgmedia.app
+
+          import android.os.Bundle
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.activity.enableEdgeToEdge
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.material3.Scaffold
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.collectAsState
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Modifier
+          import com.tgmedia.app.telegram.AuthState
+          import com.tgmedia.app.telegram.TelegramAuth
+          import com.tgmedia.app.ui.auth.AuthScreen
+          import com.tgmedia.app.ui.channel.ChannelScreen
+          import com.tgmedia.app.ui.player.PlayerScreen
+          import com.tgmedia.app.ui.player.StreamingPlayerScreen
+          import com.tgmedia.app.ui.theme.TGMediaTheme
+
+          sealed class Screen {
+              data object ChannelList : Screen()
+              data class DownloadPlayer(val fileId: Int, val sizeBytes: Long, val title: String) : Screen()
+              data class StreamPlayer(val fileId: Int, val sizeBytes: Long, val title: String) : Screen()
+          }
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  enableEdgeToEdge()
+                  TelegramAuth.start(this)
+                  setContent {
+                      TGMediaTheme {
+                          Scaffold(modifier = Modifier.fillMaxSize()) { padding ->
+                              val auth by TelegramAuth.state.collectAsState()
+                              var screen by remember { mutableStateOf<Screen>(Screen.ChannelList) }
+
+                              LaunchedEffect(auth) {
+                                  if (auth !is AuthState.Ready) screen = Screen.ChannelList
+                              }
+
+                              if (auth is AuthState.Ready) {
+                                  when (val s = screen) {
+                                      is Screen.ChannelList -> ChannelScreen(
+                                          modifier = Modifier.padding(padding),
+                                          onOpenVideo = { fileId, sizeBytes, title ->
+                                              screen = Screen.DownloadPlayer(fileId, sizeBytes, title)
+                                          },
+                                          onStreamVideo = { fileId, sizeBytes, title ->
+                                              screen = Screen.StreamPlayer(fileId, sizeBytes, title)
+                                          }
+                                      )
+                                      is Screen.DownloadPlayer -> PlayerScreen(
+                                          fileId = s.fileId,
+                                          totalSizeHint = s.sizeBytes,
+                                          title = s.title,
+                                          onBack = { screen = Screen.ChannelList },
+                                          modifier = Modifier.padding(padding)
+                                      )
+                                      is Screen.StreamPlayer -> StreamingPlayerScreen(
+                                          fileId = s.fileId,
+                                          sizeHint = s.sizeBytes,
+                                          title = s.title,
+                                          onBack = { screen = Screen.ChannelList },
+                                          modifier = Modifier.padding(padding)
+                                      )
+                                  }
+                              } else {
+                                  AuthScreen(Modifier.padding(padding))
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+
+      - name: Commit source and keystore
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Phase 03.6 part 2: experimental streaming UI alongside reliable download"
+          git push
+
+      - name: Add TDLib (Java + arm64 native library)
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d tdx
+          mkdir -p app/src/main/java/org/drinkless/tdlib app/src/main/jniLibs/arm64-v8a
+          cp tdx/tdlib/java/org/drinkless/tdlib/*.java app/src/main/java/org/drinkless/tdlib/
+          cp tdx/tdlib/libs/arm64-v8a/libtdjni.so app/src/main/jniLibs/arm64-v8a/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-phase036-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
