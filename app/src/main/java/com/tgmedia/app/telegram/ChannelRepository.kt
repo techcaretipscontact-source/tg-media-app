@@ -57,6 +57,14 @@ object ChannelRepository {
         _state.value = ChannelState.Idle
     }
 
+    /** Snapshot of playable videos in current list order, for next/previous navigation. */
+    fun videoItems(): List<MediaItem> {
+        val s = _state.value
+        return if (s is ChannelState.Ready) {
+            s.items.filter { it.isVideo && it.videoFileId != 0 }
+        } else emptyList()
+    }
+
     fun connect() {
         reset()
         val gen = generation
