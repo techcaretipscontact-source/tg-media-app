@@ -1,0 +1,388 @@
+name: Phase 03.6 Part 1 (streaming data source)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write streaming data layer
+        run: |
+          mkdir -p app/src/main/java/com/tgmedia/app/telegram app/src/main/java/com/tgmedia/app/player
+
+          cat > app/src/main/java/com/tgmedia/app/telegram/TdFileStateRegistry.kt <<'EOF'
+          package com.tgmedia.app.telegram
+
+          import org.drinkless.tdlib.TdApi
+
+          /**
+           * Tracks the latest known TdApi.File for each fileId, and lets a blocking
+           * reader thread wait until a requested byte range has been downloaded.
+           * This is intentionally simple (synchronized + wait/notify) because the
+           * reader runs on Media3's own loading thread, which is expected to block.
+           */
+          object TdFileStateRegistry {
+              private val lock = Object()
+              private val files = HashMap<Int, TdApi.File>()
+
+              fun update(file: TdApi.File) {
+                  synchronized(lock) {
+                      files[file.id] = file
+                      lock.notifyAll()
+                  }
+              }
+
+              fun current(fileId: Int): TdApi.File? {
+                  synchronized(lock) { return files[fileId] }
+              }
+
+              fun waitForPath(fileId: Int, timeoutMs: Long): String? {
+                  val deadline = System.currentTimeMillis() + timeoutMs
+                  synchronized(lock) {
+                      while (true) {
+                          val path = files[fileId]?.local?.path
+                          if (!path.isNullOrEmpty()) return path
+                          val remaining = deadline - System.currentTimeMillis()
+                          if (remaining <= 0) return null
+                          lock.wait(remaining)
+                      }
+                  }
+              }
+
+              /**
+               * Waits until at least 1 byte is available starting at [position].
+               * Returns how many contiguous bytes are available from [position], or -1 on timeout.
+               */
+              fun waitForBytes(fileId: Int, position: Long, timeoutMs: Long): Long {
+                  val deadline = System.currentTimeMillis() + timeoutMs
+                  synchronized(lock) {
+                      while (true) {
+                          val f = files[fileId]
+                          if (f != null) {
+                              val local = f.local
+                              if (local != null) {
+                                  if (local.isDownloadingCompleted) {
+                                      val size = if (f.size > 0) f.size.toLong() else f.expectedSize.toLong()
+                                      if (size <= 0) return Long.MAX_VALUE / 2
+                                      if (position < size) return size - position
+                                      return 0
+                                  }
+                                  val start = local.downloadOffset
+                                  val end = start + local.downloadedPrefixSize
+                                  if (position in start until end) {
+                                      return end - position
+                                  }
+                              }
+                          }
+                          val remaining = deadline - System.currentTimeMillis()
+                          if (remaining <= 0) return -1
+                          lock.wait(remaining)
+                      }
+                  }
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/tgmedia/app/player/TelegramDataSource.kt <<'EOF'
+          package com.tgmedia.app.player
+
+          import android.net.Uri
+          import androidx.media3.common.C
+          import androidx.media3.datasource.BaseDataSource
+          import androidx.media3.datasource.DataSource
+          import androidx.media3.datasource.DataSpec
+          import com.tgmedia.app.telegram.TdFileStateRegistry
+          import com.tgmedia.app.telegram.TelegramAuth
+          import org.drinkless.tdlib.TdApi
+          import java.io.IOException
+          import java.io.RandomAccessFile
+
+          /**
+           * Experimental Media3 DataSource that reads directly from TDLib's local
+           * download file while it is still being downloaded, instead of waiting
+           * for the whole file. This is the part of the project that is NOT yet
+           * proven reliable; the app also keeps the old "download fully, then
+           * play" path as a fallback.
+           */
+          class TelegramDataSource(
+              private val fileId: Int,
+              private val sizeHint: Long
+          ) : BaseDataSource(true) {
+
+              private var uri: Uri? = null
+              private var raf: RandomAccessFile? = null
+              private var readPosition: Long = 0
+              private var bytesRemaining: Long = 0
+
+              override fun open(dataSpec: DataSpec): Long {
+                  uri = dataSpec.uri
+                  transferInitializing(dataSpec)
+
+                  readPosition = dataSpec.position
+
+                  TelegramAuth.request(TdApi.DownloadFile(fileId, 32, readPosition, 0, false)) { r ->
+                      if (r is TdApi.File) TdFileStateRegistry.update(r)
+                  }
+
+                  val path = TdFileStateRegistry.waitForPath(fileId, 20_000)
+                      ?: throw IOException("Telegram did not provide a local file path in time (fileId=$fileId)")
+
+                  val info = TdFileStateRegistry.current(fileId)
+                  val totalSize = when {
+                      sizeHint > 0 -> sizeHint
+                      info != null && info.size > 0 -> info.size.toLong()
+                      info != null && info.expectedSize > 0 -> info.expectedSize.toLong()
+                      else -> 0L
+                  }
+
+                  raf = RandomAccessFile(path, "r")
+
+                  bytesRemaining = when {
+                      dataSpec.length != C.LENGTH_UNSET.toLong() -> dataSpec.length
+                      totalSize > 0 -> totalSize - dataSpec.position
+                      else -> C.LENGTH_UNSET.toLong()
+                  }
+
+                  transferStarted(dataSpec)
+                  return bytesRemaining
+              }
+
+              override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                  if (length == 0) return 0
+                  if (bytesRemaining == 0L) return C.RESULT_END_OF_INPUT
+
+                  val wanted = if (bytesRemaining == C.LENGTH_UNSET.toLong()) {
+                      length
+                  } else {
+                      minOf(length.toLong(), bytesRemaining).toInt()
+                  }
+
+                  TelegramAuth.request(TdApi.DownloadFile(fileId, 32, readPosition, 0, false)) { r ->
+                      if (r is TdApi.File) TdFileStateRegistry.update(r)
+                  }
+
+                  val available = TdFileStateRegistry.waitForBytes(fileId, readPosition, 25_000)
+                  if (available <= 0) {
+                      throw IOException("Timed out waiting for Telegram to deliver data at offset $readPosition")
+                  }
+
+                  val toRead = minOf(wanted.toLong(), available).toInt()
+                  val f = raf ?: throw IOException("File is not open")
+                  f.seek(readPosition)
+                  val n = f.read(buffer, offset, toRead)
+                  if (n == -1) return C.RESULT_END_OF_INPUT
+
+                  readPosition += n
+                  if (bytesRemaining != C.LENGTH_UNSET.toLong()) bytesRemaining -= n
+                  bytesTransferred(n)
+                  return n
+              }
+
+              override fun getUri(): Uri? = uri
+
+              override fun close() {
+                  try {
+                      raf?.close()
+                  } catch (_: IOException) {
+                  }
+                  raf = null
+                  transferEnded()
+              }
+
+              class Factory(private val fileId: Int, private val sizeHint: Long) : DataSource.Factory {
+                  override fun createDataSource(): DataSource = TelegramDataSource(fileId, sizeHint)
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/com/tgmedia/app/telegram/TelegramAuth.kt <<'EOF'
+          package com.tgmedia.app.telegram
+
+          import android.content.Context
+          import android.os.Build
+          import com.tgmedia.app.BuildConfig
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import org.drinkless.tdlib.Client
+          import org.drinkless.tdlib.TdApi
+          import java.io.File
+
+          sealed interface AuthState {
+              data object Starting : AuthState
+              data object WaitPhone : AuthState
+              data object WaitCode : AuthState
+              data class WaitPassword(val hint: String) : AuthState
+              data object Ready : AuthState
+              data object LoggingOut : AuthState
+              data class Unsupported(val name: String) : AuthState
+              data class Failed(val message: String) : AuthState
+          }
+
+          object TelegramAuth {
+              private val _state = MutableStateFlow<AuthState>(AuthState.Starting)
+              val state: StateFlow<AuthState> = _state.asStateFlow()
+
+              private val _error = MutableStateFlow<String?>(null)
+              val error: StateFlow<String?> = _error.asStateFlow()
+
+              private var client: Client? = null
+              private var started = false
+              private lateinit var appContext: Context
+
+              @Synchronized
+              fun start(context: Context) {
+                  if (started) return
+                  started = true
+                  appContext = context.applicationContext
+                  createClient()
+              }
+
+              private fun createClient() {
+                  try {
+                      client = Client.create(
+                          Client.ResultHandler { obj -> onUpdate(obj) },
+                          Client.ExceptionHandler { e -> fail(e) },
+                          Client.ExceptionHandler { e -> fail(e) }
+                      )
+                  } catch (t: Throwable) {
+                      _state.value = AuthState.Failed("TDLib could not start: " + t.message)
+                  }
+              }
+
+              private fun fail(e: Throwable) {
+                  _error.value = "Internal error: " + e.message
+              }
+
+              private fun onUpdate(obj: TdApi.Object) {
+                  when (obj) {
+                      is TdApi.UpdateAuthorizationState -> handleAuth(obj.authorizationState)
+                      is TdApi.UpdateFile -> {
+                          FileUpdates.emit(obj.file)
+                          TdFileStateRegistry.update(obj.file)
+                      }
+                      else -> {}
+                  }
+              }
+
+              private fun handleAuth(s: TdApi.AuthorizationState) {
+                  when (s) {
+                      is TdApi.AuthorizationStateWaitTdlibParameters -> sendParameters()
+                      is TdApi.AuthorizationStateWaitPhoneNumber -> {
+                          _error.value = null
+                          _state.value = AuthState.WaitPhone
+                      }
+                      is TdApi.AuthorizationStateWaitCode -> {
+                          _error.value = null
+                          _state.value = AuthState.WaitCode
+                      }
+                      is TdApi.AuthorizationStateWaitPassword -> {
+                          _error.value = null
+                          _state.value = AuthState.WaitPassword(s.passwordHint ?: "")
+                      }
+                      is TdApi.AuthorizationStateReady -> {
+                          _error.value = null
+                          _state.value = AuthState.Ready
+                      }
+                      is TdApi.AuthorizationStateLoggingOut -> {
+                          _state.value = AuthState.LoggingOut
+                      }
+                      is TdApi.AuthorizationStateClosed -> {
+                          client = null
+                          _state.value = AuthState.Starting
+                          Thread { createClient() }.start()
+                      }
+                      else -> _state.value = AuthState.Unsupported(s.javaClass.simpleName)
+                  }
+              }
+
+              private fun sendParameters() {
+                  if (BuildConfig.TG_API_ID == 0 || BuildConfig.TG_API_HASH.isEmpty()) {
+                      _state.value = AuthState.Failed("API ID / API Hash missing in this build")
+                      return
+                  }
+                  val params = TdApi.SetTdlibParameters(
+                      false,
+                      File(appContext.filesDir, "tdlib").absolutePath,
+                      File(appContext.filesDir, "tdfiles").absolutePath,
+                      ByteArray(0),
+                      true,
+                      true,
+                      true,
+                      false,
+                      BuildConfig.TG_API_ID,
+                      BuildConfig.TG_API_HASH,
+                      "en",
+                      Build.MODEL,
+                      Build.VERSION.RELEASE,
+                      "0.5.0"
+                  )
+                  send(params)
+              }
+
+              private fun send(f: TdApi.Function<*>) {
+                  client?.send(f, Client.ResultHandler { r ->
+                      if (r is TdApi.Error) {
+                          _error.value = friendly(r)
+                      }
+                  })
+              }
+
+              fun request(f: TdApi.Function<*>, onResult: (TdApi.Object?) -> Unit) {
+                  val c = client
+                  if (c == null) {
+                      onResult(null)
+                      return
+                  }
+                  c.send(f, Client.ResultHandler { r -> onResult(r) })
+              }
+
+              private fun friendly(e: TdApi.Error): String {
+                  val m = e.message ?: ""
+                  return when {
+                      m.contains("PHONE_NUMBER_INVALID") -> "Invalid phone number. Use country code, e.g. +91..."
+                      m.contains("PHONE_CODE_INVALID") -> "Wrong code. Please try again."
+                      m.contains("PHONE_CODE_EXPIRED") -> "Code expired. Please request a new one."
+                      m.contains("PASSWORD_HASH_INVALID") -> "Wrong two-step verification password."
+                      m.contains("FLOOD_WAIT") || e.code == 429 -> "Too many attempts. Wait a while and try again. ($m)"
+                      else -> m + " (" + e.code + ")"
+                  }
+              }
+
+              fun submitPhone(phone: String) {
+                  _error.value = null
+                  send(TdApi.SetAuthenticationPhoneNumber(phone, null))
+              }
+
+              fun submitCode(code: String) {
+                  _error.value = null
+                  send(TdApi.CheckAuthenticationCode(code))
+              }
+
+              fun submitPassword(password: String) {
+                  _error.value = null
+                  send(TdApi.CheckAuthenticationPassword(password))
+              }
+
+              fun logout() {
+                  _error.value = null
+                  ChannelRepository.reset()
+                  send(TdApi.LogOut())
+              }
+          }
+          EOF
+
+      - name: Commit files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Phase 03.6 part 1: experimental streaming data source"
+          git push
