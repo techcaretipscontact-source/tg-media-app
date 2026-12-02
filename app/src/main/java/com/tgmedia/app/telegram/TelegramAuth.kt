@@ -59,7 +59,10 @@ object TelegramAuth {
     private fun onUpdate(obj: TdApi.Object) {
         when (obj) {
             is TdApi.UpdateAuthorizationState -> handleAuth(obj.authorizationState)
-            is TdApi.UpdateFile -> FileUpdates.emit(obj.file)
+            is TdApi.UpdateFile -> {
+                FileUpdates.emit(obj.file)
+                TdFileStateRegistry.update(obj.file)
+            }
             else -> {}
         }
     }
@@ -114,7 +117,7 @@ object TelegramAuth {
             "en",
             Build.MODEL,
             Build.VERSION.RELEASE,
-            "0.4.0"
+            "0.5.0"
         )
         send(params)
     }
