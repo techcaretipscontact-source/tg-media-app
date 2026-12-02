@@ -4,9 +4,13 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.net.Uri
-import android.view.View
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,19 +18,29 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,6 +74,15 @@ import kotlinx.coroutines.delay
 
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
+private fun formatTime(ms: Long): String {
+    if (ms < 0) return "0:00"
+    val totalSec = ms / 1000
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val s = totalSec % 60
+    return if (h > 0) String.format("%d:%02d:%02d", h, m, s) else String.format("%d:%02d", m, s)
+}
+
 @Composable
 fun StreamingPlayerScreen(
     items: List<MediaItem>,
@@ -75,13 +98,22 @@ fun StreamingPlayerScreen(
 
     var playerError by remember { mutableStateOf<String?>(null) }
     var isBuffering by remember { mutableStateOf(true) }
+    var isPlaying by remember { mutableStateOf(true) }
     var isFullscreen by remember { mutableStateOf(false) }
+    var isLocked by remember { mutableStateOf(false) }
     var speed by remember { mutableStateOf(1f) }
     var speedMenuOpen by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var brightnessHint by remember { mutableStateOf<Float?>(null) }
     var volumeHint by remember { mutableStateOf<Int?>(null) }
     var volumeAccum by remember { mutableStateOf(0f) }
+    var showRewindPulse by remember { mutableStateOf(false) }
+    var showForwardPulse by remember { mutableStateOf(false) }
+
+    var positionMs by remember { mutableStateOf(0L) }
+    var durationMs by remember { mutableStateOf(0L) }
+    var isDraggingSeek by remember { mutableStateOf(false) }
+    var dragPositionMs by remember { mutableStateOf(0L) }
 
     PlaybackPositionStore.init(context)
 
@@ -101,6 +133,7 @@ fun StreamingPlayerScreen(
         } else {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
+        if (!isFullscreen) isLocked = false
         onDispose {
             val w = activity?.window
             if (w != null) {
@@ -127,11 +160,12 @@ fun StreamingPlayerScreen(
             addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     isBuffering = state == Player.STATE_BUFFERING
-                    if (state == Player.STATE_ENDED) {
-                        if (index < items.size - 1) {
-                            index += 1
-                        }
+                    if (state == Player.STATE_ENDED && index < items.size - 1) {
+                        index += 1
                     }
+                }
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    isPlaying = playing
                 }
                 override fun onPlayerError(error: PlaybackException) {
                     playerError = (error.message ?: "Playback error") + " [" + error.errorCodeName + "]"
@@ -154,6 +188,16 @@ fun StreamingPlayerScreen(
 
     LaunchedEffect(exoPlayer) {
         while (true) {
+            delay(500)
+            if (!isDraggingSeek) {
+                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                durationMs = exoPlayer.duration.coerceAtLeast(0L)
+            }
+        }
+    }
+
+    LaunchedEffect(exoPlayer) {
+        while (true) {
             delay(5000)
             PlaybackPositionStore.save(fileId, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
         }
@@ -163,22 +207,20 @@ fun StreamingPlayerScreen(
         exoPlayer.setPlaybackSpeed(speed)
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        if (!isFullscreen) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = onBack) { Text("Back") }
-                Text(
-                    current.caption.ifBlank { "Video" },
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f).padding(start = 4.dp)
-                )
-            }
-        }
+    LaunchedEffect(showRewindPulse) {
+        if (showRewindPulse) { delay(500); showRewindPulse = false }
+    }
+    LaunchedEffect(showForwardPulse) {
+        if (showForwardPulse) { delay(500); showForwardPulse = false }
+    }
 
+    fun seekBy(deltaMs: Long) {
+        val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, exoPlayer.duration.coerceAtLeast(0L))
+        exoPlayer.seekTo(target)
+        positionMs = target
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = if (isFullscreen) Modifier.fillMaxSize().background(Color.Black)
                        else Modifier.fillMaxWidth().height(240.dp).background(Color.Black)
@@ -186,7 +228,8 @@ fun StreamingPlayerScreen(
             if (playerError != null) {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     Text(playerError ?: "", color = MaterialTheme.colorScheme.error)
                     TextButton(onClick = {
@@ -195,55 +238,69 @@ fun StreamingPlayerScreen(
                         exoPlayer.prepare()
                         exoPlayer.playWhenReady = true
                     }) {
-                        Icon(Icons.Filled.Refresh, contentDescription = null)
-                        Text(" Retry")
+                        Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
+                        Text(" Retry", color = Color.White)
                     }
                 }
             } else {
                 AndroidView(
                     modifier = Modifier.fillMaxSize()
-                        .pointerInput(isFullscreen) {
-                            detectVerticalDragGestures(
-                                onVerticalDrag = { change, dragAmount ->
-                                    val isLeftHalf = change.position.x < size.width / 2
-                                    if (isLeftHalf) {
-                                        val win = activity?.window ?: return@detectVerticalDragGestures
-                                        val lp = win.attributes
-                                        var b = lp.screenBrightness
-                                        if (b < 0f) b = 0.5f
-                                        b = (b - dragAmount / 600f).coerceIn(0.02f, 1f)
-                                        lp.screenBrightness = b
-                                        win.attributes = lp
-                                        brightnessHint = b
-                                    } else {
-                                        val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
-                                        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                        volumeAccum += (-dragAmount / 15f)
-                                        val step = volumeAccum.toInt()
-                                        if (step != 0) {
-                                            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-                                            val next = (cur + step).coerceIn(0, max)
-                                            am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                                            volumeHint = next
-                                            volumeAccum -= step
+                        .pointerInput(isLocked) {
+                            detectTapGestures(
+                                onTap = { controlsVisible = !controlsVisible },
+                                onDoubleTap = { offset ->
+                                    if (!isLocked) {
+                                        if (offset.x < size.width / 2) {
+                                            seekBy(-10_000)
+                                            showRewindPulse = true
+                                        } else {
+                                            seekBy(10_000)
+                                            showForwardPulse = true
                                         }
                                     }
-                                },
-                                onDragEnd = {
-                                    brightnessHint = null
-                                    volumeHint = null
-                                    volumeAccum = 0f
                                 }
                             )
+                        }
+                        .pointerInput(isLocked) {
+                            if (!isLocked) {
+                                detectVerticalDragGestures(
+                                    onVerticalDrag = { change, dragAmount ->
+                                        val isLeftHalf = change.position.x < size.width / 2
+                                        if (isLeftHalf) {
+                                            val win = activity?.window ?: return@detectVerticalDragGestures
+                                            val lp = win.attributes
+                                            var b = lp.screenBrightness
+                                            if (b < 0f) b = 0.5f
+                                            b = (b - dragAmount / 600f).coerceIn(0.02f, 1f)
+                                            lp.screenBrightness = b
+                                            win.attributes = lp
+                                            brightnessHint = b
+                                        } else {
+                                            val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
+                                            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                            volumeAccum += (-dragAmount / 15f)
+                                            val step = volumeAccum.toInt()
+                                            if (step != 0) {
+                                                val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                                val next = (cur + step).coerceIn(0, max)
+                                                am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                                                volumeHint = next
+                                                volumeAccum -= step
+                                            }
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        brightnessHint = null
+                                        volumeHint = null
+                                        volumeAccum = 0f
+                                    }
+                                )
+                            }
                         },
                     factory = { ctx ->
                         PlayerView(ctx).apply {
                             player = exoPlayer
-                            setControllerVisibilityListener(
-                                PlayerView.ControllerVisibilityListener { vis ->
-                                    controlsVisible = vis == View.VISIBLE
-                                }
-                            )
+                            useController = false
                         }
                     },
                     update = { view -> view.player = exoPlayer }
@@ -256,61 +313,192 @@ fun StreamingPlayerScreen(
                 }
 
                 brightnessHint?.let {
-                    Text(
-                        "Brightness " + (it * 100).toInt() + "%",
-                        color = Color.White,
-                        modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
-                    )
+                    Text("Brightness " + (it * 100).toInt() + "%", color = Color.White, modifier = Modifier.align(Alignment.TopStart).padding(12.dp))
                 }
                 volumeHint?.let {
-                    Text(
-                        "Volume " + it,
-                        color = Color.White,
-                        modifier = Modifier.align(Alignment.TopEnd).padding(12.dp)
-                    )
+                    Text("Volume " + it, color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp))
                 }
 
-                if (controlsVisible) {
-                    Row(
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                    ) {
-                        IconButton(onClick = { index = (index - 1).coerceAtLeast(0) }, enabled = index > 0) {
-                            Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = Color.White)
-                        }
-                        IconButton(onClick = { index = (index + 1).coerceAtMost(items.size - 1) }, enabled = index < items.size - 1) {
-                            Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = Color.White)
-                        }
-                        Box {
-                            IconButton(onClick = { speedMenuOpen = true }) {
-                                Icon(Icons.Filled.Speed, contentDescription = "Speed", tint = Color.White)
+                AnimatedVisibility(
+                    visible = showRewindPulse,
+                    modifier = Modifier.align(Alignment.CenterStart).padding(start = 32.dp),
+                    enter = fadeIn(), exit = fadeOut()
+                ) {
+                    Icon(Icons.Filled.Replay10, contentDescription = null, tint = Color.White, modifier = Modifier.size(48.dp))
+                }
+                AnimatedVisibility(
+                    visible = showForwardPulse,
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 32.dp),
+                    enter = fadeIn(), exit = fadeOut()
+                ) {
+                    Icon(Icons.Filled.Forward10, contentDescription = null, tint = Color.White, modifier = Modifier.size(48.dp))
+                }
+
+                AnimatedVisibility(
+                    visible = controlsVisible && !isLocked,
+                    modifier = Modifier.fillMaxSize(),
+                    enter = fadeIn(), exit = fadeOut()
+                ) {
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f))) {
+                        Row(
+                            modifier = Modifier.align(Alignment.TopStart).fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { if (isFullscreen) isFullscreen = false else onBack() }) {
+                                Icon(Icons.Filled.ExpandMore, contentDescription = "Back", tint = Color.White)
                             }
-                            DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { speedMenuOpen = false }) {
-                                SPEEDS.forEach { sp ->
-                                    DropdownMenuItem(
-                                        text = { Text(sp.toString() + "x" + if (sp == speed) "  ✓" else "") },
-                                        onClick = { speed = sp; speedMenuOpen = false }
-                                    )
+                            Text(
+                                current.caption.ifBlank { "Video" },
+                                color = Color.White,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                            )
+                            Box {
+                                IconButton(onClick = { speedMenuOpen = true }) {
+                                    Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = Color.White)
+                                }
+                                DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { speedMenuOpen = false }) {
+                                    SPEEDS.forEach { sp ->
+                                        DropdownMenuItem(
+                                            text = { Text(sp.toString() + "x" + if (sp == speed) "  ✓" else "") },
+                                            onClick = { speed = sp; speedMenuOpen = false }
+                                        )
+                                    }
                                 }
                             }
                         }
-                        IconButton(onClick = { isFullscreen = !isFullscreen }) {
-                            Icon(
-                                if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                                contentDescription = "Fullscreen",
-                                tint = Color.White
-                            )
+
+                        if (isFullscreen) {
+                            Row(
+                                modifier = Modifier.align(Alignment.CenterStart).padding(start = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = { isLocked = true }) {
+                                    Icon(Icons.Filled.LockOpen, contentDescription = "Lock", tint = Color.White)
+                                }
+                                Text("Tap to Lock", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                            }
                         }
+
+                        Row(
+                            modifier = Modifier.align(Alignment.Center),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(32.dp)
+                        ) {
+                            if (isFullscreen) {
+                                IconButton(onClick = { seekBy(-10_000); showRewindPulse = true }) {
+                                    Icon(Icons.Filled.Replay10, contentDescription = "Rewind 10s", tint = Color.White, modifier = Modifier.size(36.dp))
+                                }
+                            }
+                            IconButton(
+                                onClick = { if (isPlaying) exoPlayer.pause() else exoPlayer.play() },
+                                modifier = Modifier.size(56.dp)
+                            ) {
+                                Icon(
+                                    if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = "Play/Pause",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(48.dp)
+                                )
+                            }
+                            if (isFullscreen) {
+                                IconButton(onClick = { seekBy(10_000); showForwardPulse = true }) {
+                                    Icon(Icons.Filled.Forward10, contentDescription = "Forward 10s", tint = Color.White, modifier = Modifier.size(36.dp))
+                                }
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            val shownPos = if (isDraggingSeek) dragPositionMs else positionMs
+                            val durSafe = durationMs.coerceAtLeast(1L)
+                            Slider(
+                                value = (shownPos.toFloat() / durSafe.toFloat()).coerceIn(0f, 1f),
+                                onValueChange = { frac ->
+                                    isDraggingSeek = true
+                                    dragPositionMs = (frac * durSafe).toLong()
+                                },
+                                onValueChangeFinished = {
+                                    exoPlayer.seekTo(dragPositionMs)
+                                    positionMs = dragPositionMs
+                                    isDraggingSeek = false
+                                },
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = Color.White,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(formatTime(shownPos), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                if (isFullscreen) {
+                                    TextButton(onClick = { speedMenuOpen = true }) {
+                                        Text(speed.toString() + "x", color = Color.White)
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(formatTime(durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                                    Spacer()
+                                    IconButton(onClick = { isFullscreen = !isFullscreen }) {
+                                        Icon(
+                                            if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                                            contentDescription = "Fullscreen",
+                                            tint = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = isLocked,
+                    modifier = Modifier.align(Alignment.CenterStart).padding(20.dp),
+                    enter = fadeIn(), exit = fadeOut()
+                ) {
+                    IconButton(onClick = { isLocked = false }) {
+                        Icon(Icons.Filled.Lock, contentDescription = "Unlock", tint = Color.White)
                     }
                 }
             }
         }
 
         if (!isFullscreen) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onBack) { Text("Back") }
+                Row {
+                    IconButton(onClick = { index = (index - 1).coerceAtLeast(0) }, enabled = index > 0) {
+                        Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous")
+                    }
+                    IconButton(onClick = { index = (index + 1).coerceAtMost(items.size - 1) }, enabled = index < items.size - 1) {
+                        Icon(Icons.Filled.SkipNext, contentDescription = "Next")
+                    }
+                }
+            }
             Text(
                 "Episode " + (index + 1) + " of " + items.size,
                 style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(16.dp)
+                modifier = Modifier.padding(horizontal = 16.dp)
             )
         }
     }
+}
+
+@Composable
+private fun Spacer() {
+    androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
 }
