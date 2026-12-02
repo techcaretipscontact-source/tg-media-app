@@ -57,8 +57,10 @@ object TelegramAuth {
     }
 
     private fun onUpdate(obj: TdApi.Object) {
-        if (obj is TdApi.UpdateAuthorizationState) {
-            handleAuth(obj.authorizationState)
+        when (obj) {
+            is TdApi.UpdateAuthorizationState -> handleAuth(obj.authorizationState)
+            is TdApi.UpdateFile -> FileUpdates.emit(obj.file)
+            else -> {}
         }
     }
 
@@ -112,7 +114,7 @@ object TelegramAuth {
             "en",
             Build.MODEL,
             Build.VERSION.RELEASE,
-            "0.3.0"
+            "0.4.0"
         )
         send(params)
     }
@@ -125,7 +127,6 @@ object TelegramAuth {
         })
     }
 
-    /** Generic request for other parts of the app. Result is null if TDLib is not ready. */
     fun request(f: TdApi.Function<*>, onResult: (TdApi.Object?) -> Unit) {
         val c = client
         if (c == null) {

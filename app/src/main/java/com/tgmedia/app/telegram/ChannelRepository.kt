@@ -15,7 +15,9 @@ data class MediaItem(
     val date: Int,
     val sizeBytes: Long,
     val durationSec: Int,
-    val canBeSaved: Boolean
+    val canBeSaved: Boolean,
+    val videoFileId: Int,
+    val photoFileId: Int
 )
 
 sealed interface ChannelState {
@@ -192,7 +194,9 @@ object ChannelRepository {
                 date = m.date,
                 sizeBytes = sizeOf(c.video?.video),
                 durationSec = c.video?.duration ?: 0,
-                canBeSaved = m.canBeSaved
+                canBeSaved = m.canBeSaved,
+                videoFileId = c.video?.video?.id ?: 0,
+                photoFileId = 0
             )
             is TdApi.MessagePhoto -> {
                 val sizes = c.photo?.sizes
@@ -204,7 +208,9 @@ object ChannelRepository {
                     date = m.date,
                     sizeBytes = sizeOf(best?.photo),
                     durationSec = 0,
-                    canBeSaved = m.canBeSaved
+                    canBeSaved = m.canBeSaved,
+                    videoFileId = 0,
+                    photoFileId = best?.photo?.id ?: 0
                 )
             }
             else -> null
