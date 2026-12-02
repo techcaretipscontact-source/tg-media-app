@@ -16,8 +16,8 @@ android {
         applicationId = "com.tgmedia.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
 
         buildConfigField("int", "TG_API_ID", tgApiId.toString())
         buildConfigField("String", "TG_API_HASH", "\"" + tgApiHash + "\"")
@@ -69,6 +69,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     implementation("androidx.media3:media3-exoplayer:1.5.1")

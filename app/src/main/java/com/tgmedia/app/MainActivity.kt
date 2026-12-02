@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.tgmedia.app.telegram.AuthState
+import com.tgmedia.app.telegram.ChannelRepository
 import com.tgmedia.app.telegram.TelegramAuth
 import com.tgmedia.app.ui.auth.AuthScreen
 import com.tgmedia.app.ui.channel.ChannelScreen
@@ -24,8 +25,8 @@ import com.tgmedia.app.ui.theme.TGMediaTheme
 
 sealed class Screen {
     data object ChannelList : Screen()
-    data class DownloadPlayer(val fileId: Int, val sizeBytes: Long, val title: String) : Screen()
-    data class StreamPlayer(val fileId: Int, val sizeBytes: Long, val title: String) : Screen()
+    data class Stream(val startFileId: Int) : Screen()
+    data class SaveOffline(val fileId: Int, val sizeBytes: Long, val title: String) : Screen()
 }
 
 class MainActivity : ComponentActivity() {
@@ -47,23 +48,24 @@ class MainActivity : ComponentActivity() {
                         when (val s = screen) {
                             is Screen.ChannelList -> ChannelScreen(
                                 modifier = Modifier.padding(padding),
-                                onOpenVideo = { fileId, sizeBytes, title ->
-                                    screen = Screen.DownloadPlayer(fileId, sizeBytes, title)
-                                },
-                                onStreamVideo = { fileId, sizeBytes, title ->
-                                    screen = Screen.StreamPlayer(fileId, sizeBytes, title)
+                                onPlayVideo = { fileId -> screen = Screen.Stream(fileId) },
+                                onSaveOffline = { fileId, sizeBytes, title ->
+                                    screen = Screen.SaveOffline(fileId, sizeBytes, title)
                                 }
                             )
-                            is Screen.DownloadPlayer -> PlayerScreen(
+                            is Screen.Stream -> {
+                                val items = ChannelRepository.videoItems()
+                                val startIndex = items.indexOfFirst { it.videoFileId == s.startFileId }.coerceAtLeast(0)
+                                StreamingPlayerScreen(
+                                    items = items,
+                                    startIndex = startIndex,
+                                    onBack = { screen = Screen.ChannelList },
+                                    modifier = Modifier.padding(padding)
+                                )
+                            }
+                            is Screen.SaveOffline -> PlayerScreen(
                                 fileId = s.fileId,
                                 totalSizeHint = s.sizeBytes,
-                                title = s.title,
-                                onBack = { screen = Screen.ChannelList },
-                                modifier = Modifier.padding(padding)
-                            )
-                            is Screen.StreamPlayer -> StreamingPlayerScreen(
-                                fileId = s.fileId,
-                                sizeHint = s.sizeBytes,
                                 title = s.title,
                                 onBack = { screen = Screen.ChannelList },
                                 modifier = Modifier.padding(padding)
