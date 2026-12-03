@@ -22,15 +22,19 @@ import androidx.compose.ui.unit.dp
 import com.tgmedia.app.telegram.TdFileStateRegistry
 import com.tgmedia.app.telegram.TelegramAuth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.drinkless.tdlib.TdApi
 import java.util.Collections
 
-/** Simple in-memory cache so scrolling back doesn't redownload/redecode the same thumbnail. */
+private const val THUMB_PX = 160
+
 private object ThumbnailCache {
     private val bitmaps = Collections.synchronizedMap(LinkedHashMap<Int, Bitmap>())
     private val miniBitmaps = Collections.synchronizedMap(LinkedHashMap<Int, Bitmap>())
     private val requested = Collections.synchronizedSet(HashSet<Int>())
+    val downloadGate = Semaphore(3)
 
     fun getFull(fileId: Int): Bitmap? = bitmaps[fileId]
     fun putFull(fileId: Int, b: Bitmap) { bitmaps[fileId] = b }
@@ -39,6 +43,35 @@ private object ThumbnailCache {
     fun putMini(key: Int, b: Bitmap) { miniBitmaps[key] = b }
 
     fun markRequested(fileId: Int): Boolean = requested.add(fileId)
+}
+
+private fun decodeSampledFromBytes(bytes: ByteArray, reqPx: Int): Bitmap? {
+    val boundsOpts = BitmapFactory.Options()
+    boundsOpts.inJustDecodeBounds = true
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+    boundsOpts.inSampleSize = calcSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, reqPx)
+    boundsOpts.inJustDecodeBounds = false
+    return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts) }.getOrNull()
+}
+
+private fun decodeSampledFromFile(path: String, reqPx: Int): Bitmap? {
+    val boundsOpts = BitmapFactory.Options()
+    boundsOpts.inJustDecodeBounds = true
+    BitmapFactory.decodeFile(path, boundsOpts)
+    boundsOpts.inSampleSize = calcSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, reqPx)
+    boundsOpts.inJustDecodeBounds = false
+    return runCatching { BitmapFactory.decodeFile(path, boundsOpts) }.getOrNull()
+}
+
+private fun calcSampleSize(width: Int, height: Int, reqPx: Int): Int {
+    var inSampleSize = 1
+    if (width <= 0 || height <= 0) return inSampleSize
+    var halfW = width / 2
+    var halfH = height / 2
+    while (halfW / inSampleSize >= reqPx && halfH / inSampleSize >= reqPx) {
+        inSampleSize *= 2
+    }
+    return inSampleSize
 }
 
 @Composable
@@ -61,7 +94,7 @@ fun ThumbnailImage(
                 bitmap = cachedMini
             } else {
                 val decoded = withContext(Dispatchers.IO) {
-                    runCatching { BitmapFactory.decodeByteArray(miniThumbnail, 0, miniThumbnail.size) }.getOrNull()
+                    decodeSampledFromBytes(miniThumbnail, THUMB_PX)
                 }
                 if (decoded != null) {
                     ThumbnailCache.putMini(miniKey, decoded)
@@ -71,17 +104,19 @@ fun ThumbnailImage(
         }
 
         if (thumbnailFileId != 0 && ThumbnailCache.markRequested(thumbnailFileId)) {
-            TelegramAuth.request(TdApi.DownloadFile(thumbnailFileId, 1, 0, 0, false)) { r ->
-                if (r is TdApi.File) TdFileStateRegistry.update(r)
-            }
-            val path = TdFileStateRegistry.waitForPath(thumbnailFileId, 15_000)
-            if (path != null) {
-                val full = withContext(Dispatchers.IO) {
-                    runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+            ThumbnailCache.downloadGate.withPermit {
+                TelegramAuth.request(TdApi.DownloadFile(thumbnailFileId, 1, 0, 0, false)) { r ->
+                    if (r is TdApi.File) TdFileStateRegistry.update(r)
                 }
-                if (full != null) {
-                    ThumbnailCache.putFull(thumbnailFileId, full)
-                    bitmap = full
+                val path = TdFileStateRegistry.waitForPath(thumbnailFileId, 15000)
+                if (path != null) {
+                    val full = withContext(Dispatchers.IO) {
+                        decodeSampledFromFile(path, THUMB_PX)
+                    }
+                    if (full != null) {
+                        ThumbnailCache.putFull(thumbnailFileId, full)
+                        bitmap = full
+                    }
                 }
             }
         }
