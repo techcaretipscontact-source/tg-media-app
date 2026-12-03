@@ -17,7 +17,9 @@ data class MediaItem(
     val durationSec: Int,
     val canBeSaved: Boolean,
     val videoFileId: Int,
-    val photoFileId: Int
+    val photoFileId: Int,
+    val miniThumbnail: ByteArray?,
+    val thumbnailFileId: Int
 )
 
 sealed interface ChannelState {
@@ -32,7 +34,8 @@ sealed interface ChannelState {
         val items: List<MediaItem>,
         val loadingMore: Boolean,
         val endReached: Boolean,
-        val error: String?
+        val error: String?,
+        val query: String
     ) : ChannelState
 }
 
@@ -47,6 +50,7 @@ object ChannelRepository {
     private var nextFrom = 0L
     private var reachedEnd = false
     private val busy = AtomicBoolean(false)
+    private var currentQuery = ""
 
     fun reset() {
         generation++
@@ -54,10 +58,10 @@ object ChannelRepository {
         chatId = 0L
         nextFrom = 0L
         reachedEnd = false
+        currentQuery = ""
         _state.value = ChannelState.Idle
     }
 
-    /** Snapshot of playable videos in current list order, for next/previous navigation. */
     fun videoItems(): List<MediaItem> {
         val s = _state.value
         return if (s is ChannelState.Ready) {
@@ -111,7 +115,8 @@ object ChannelRepository {
                                 items = emptyList(),
                                 loadingMore = false,
                                 endReached = false,
-                                error = null
+                                error = null,
+                                query = ""
                             )
                             loadMore()
                         } else {
@@ -141,6 +146,20 @@ object ChannelRepository {
         }
     }
 
+    /** Starts a new search within the channel. Pass "" to clear the search and show the normal list. */
+    fun search(query: String) {
+        val cur = _state.value
+        if (cur !is ChannelState.Ready) return
+        generation++
+        val gen = generation
+        busy.set(false)
+        nextFrom = 0L
+        reachedEnd = false
+        currentQuery = query
+        _state.value = cur.copy(items = emptyList(), loadingMore = false, endReached = false, error = null, query = query)
+        loadMore()
+    }
+
     fun loadMore() {
         val gen = generation
         if (_state.value !is ChannelState.Ready) return
@@ -152,7 +171,7 @@ object ChannelRepository {
         val query = TdApi.SearchChatMessages(
             chatId,
             null,
-            "",
+            currentQuery,
             null,
             nextFrom,
             0,
@@ -204,11 +223,14 @@ object ChannelRepository {
                 durationSec = c.video?.duration ?: 0,
                 canBeSaved = m.canBeSaved,
                 videoFileId = c.video?.video?.id ?: 0,
-                photoFileId = 0
+                photoFileId = 0,
+                miniThumbnail = c.video?.minithumbnail?.data,
+                thumbnailFileId = c.video?.thumbnail?.file?.id ?: 0
             )
             is TdApi.MessagePhoto -> {
                 val sizes = c.photo?.sizes
                 val best = sizes?.maxByOrNull { it.width.toLong() * it.height.toLong() }
+                val small = sizes?.minByOrNull { it.width.toLong() * it.height.toLong() }
                 MediaItem(
                     messageId = m.id,
                     isVideo = false,
@@ -218,7 +240,9 @@ object ChannelRepository {
                     durationSec = 0,
                     canBeSaved = m.canBeSaved,
                     videoFileId = 0,
-                    photoFileId = best?.photo?.id ?: 0
+                    photoFileId = best?.photo?.id ?: 0,
+                    miniThumbnail = c.photo?.minithumbnail?.data,
+                    thumbnailFileId = small?.photo?.id ?: 0
                 )
             }
             else -> null
