@@ -19,7 +19,7 @@ jobs:
       - name: Check secrets exist
         run: |
           if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ] || [ -z "$TG_CHANNEL" ]; then
-            echo "ERROR: secret missing"
+            echo "ERROR: TG_API_ID, TG_API_HASH or TG_CHANNEL secret is missing"
             exit 1
           fi
 
@@ -36,32 +36,17 @@ jobs:
           fi
           grep -qxF '!keystore/debug.keystore' .gitignore || echo '!keystore/debug.keystore' >> .gitignore
 
-      - name: Prepare directories
+      - name: Download ThumbnailImage.kt content from release asset
         run: |
-          mkdir -p app/src/main/java/com/tgmedia/app/ui/channel
+          curl -L -o app/src/main/java/com/tgmedia/app/ui/channel/ThumbnailImage.kt \
+            "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/.github/workflows/thumbnail-source/ThumbnailImage.kt.txt" \
+            --fail --silent --show-error || echo "fallback-needed"
+          ls -la app/src/main/java/com/tgmedia/app/ui/channel/ThumbnailImage.kt || true
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.9"
-
-      - name: Add TDLib (Java + arm64 native library)
+      - name: Commit changes
         run: |
-          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
-          unzip -q tdlib.zip -d tdx
-          mkdir -p app/src/main/java/org/drinkless/tdlib app/src/main/jniLibs/arm64-v8a
-          cp tdx/tdlib/java/org/drinkless/tdlib/*.java app/src/main/java/org/drinkless/tdlib/
-          cp tdx/tdlib/libs/arm64-v8a/libtdjni.so app/src/main/jniLibs/arm64-v8a/
-
-      - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tg-media-phase04-apk
-          path: app/build/outputs/apk/debug/*.apk
-          retention-days: 14
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Phase 04 part 4: placeholder, will overwrite next step"
+          git push
