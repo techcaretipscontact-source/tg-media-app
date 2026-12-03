@@ -1,0 +1,231 @@
+name: Phase 04 Part 4 (fix scroll lag)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+      TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+    steps:
+      - name: Check secrets exist
+        run: |
+          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ] || [ -z "$TG_CHANNEL" ]; then
+            echo "ERROR: TG_API_ID, TG_API_HASH or TG_CHANNEL secret is missing"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Ensure stable debug keystore
+        run: |
+          mkdir -p keystore
+          if [ ! -f keystore/debug.keystore ]; then
+            keytool -genkeypair -v -keystore keystore/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=TG Media Debug, OU=Dev, O=TG Media, L=Unknown, S=Unknown, C=US"
+          fi
+          grep -qxF '!keystore/debug.keystore' .gitignore || echo '!keystore/debug.keystore' >> .gitignore
+
+      - name: Write ThumbnailImage.kt with bounded queue and downsampled decode
+        run: |
+          rm -f app/src/main/java/com/tgmedia/app/ui/channel/ThumbnailImage.kt
+          cat > app/src/main/java/com/tgmedia/app/ui/channel/ThumbnailImage.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.ui.channel
+
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import androidx.compose.foundation.Image
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.asImageBitmap
+          import androidx.compose.ui.layout.ContentScale
+          import androidx.compose.ui.unit.dp
+          import com.tgmedia.app.telegram.TdFileStateRegistry
+          import com.tgmedia.app.telegram.TelegramAuth
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.sync.Semaphore
+          import kotlinx.coroutines.sync.withPermit
+          import kotlinx.coroutines.withContext
+          import org.drinkless.tdlib.TdApi
+          import java.util.Collections
+
+          private const val THUMB_PX = 160
+
+          private object ThumbnailCache {
+              private val bitmaps = Collections.synchronizedMap(LinkedHashMap<Int, Bitmap>())
+              private val miniBitmaps = Collections.synchronizedMap(LinkedHashMap<Int, Bitmap>())
+              private val requested = Collections.synchronizedSet(HashSet<Int>())
+              val downloadGate = Semaphore(3)
+
+              fun getFull(fileId: Int): Bitmap? = bitmaps[fileId]
+              fun putFull(fileId: Int, b: Bitmap) { bitmaps[fileId] = b }
+
+              fun getMini(key: Int): Bitmap? = miniBitmaps[key]
+              fun putMini(key: Int, b: Bitmap) { miniBitmaps[key] = b }
+
+              fun markRequested(fileId: Int): Boolean = requested.add(fileId)
+          }
+
+          private fun decodeSampledFromBytes(bytes: ByteArray, reqPx: Int): Bitmap? {
+              val boundsOpts = BitmapFactory.Options()
+              boundsOpts.inJustDecodeBounds = true
+              BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+              boundsOpts.inSampleSize = calcSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, reqPx)
+              boundsOpts.inJustDecodeBounds = false
+              return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts) }.getOrNull()
+          }
+
+          private fun decodeSampledFromFile(path: String, reqPx: Int): Bitmap? {
+              val boundsOpts = BitmapFactory.Options()
+              boundsOpts.inJustDecodeBounds = true
+              BitmapFactory.decodeFile(path, boundsOpts)
+              boundsOpts.inSampleSize = calcSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, reqPx)
+              boundsOpts.inJustDecodeBounds = false
+              return runCatching { BitmapFactory.decodeFile(path, boundsOpts) }.getOrNull()
+          }
+
+          private fun calcSampleSize(width: Int, height: Int, reqPx: Int): Int {
+              var inSampleSize = 1
+              if (width <= 0 || height <= 0) return inSampleSize
+              var halfW = width / 2
+              var halfH = height / 2
+              while (halfW / inSampleSize >= reqPx && halfH / inSampleSize >= reqPx) {
+                  inSampleSize *= 2
+              }
+              return inSampleSize
+          }
+
+          @Composable
+          fun ThumbnailImage(
+              miniThumbnail: ByteArray?,
+              thumbnailFileId: Int,
+              modifier: Modifier = Modifier
+          ) {
+              var bitmap by remember(thumbnailFileId) {
+                  mutableStateOf(ThumbnailCache.getFull(thumbnailFileId))
+              }
+
+              LaunchedEffect(miniThumbnail, thumbnailFileId) {
+                  if (bitmap != null) return@LaunchedEffect
+
+                  if (miniThumbnail != null) {
+                      val miniKey = miniThumbnail.contentHashCode()
+                      val cachedMini = ThumbnailCache.getMini(miniKey)
+                      if (cachedMini != null) {
+                          bitmap = cachedMini
+                      } else {
+                          val decoded = withContext(Dispatchers.IO) {
+                              decodeSampledFromBytes(miniThumbnail, THUMB_PX)
+                          }
+                          if (decoded != null) {
+                              ThumbnailCache.putMini(miniKey, decoded)
+                              if (bitmap == null) bitmap = decoded
+                          }
+                      }
+                  }
+
+                  if (thumbnailFileId != 0 && ThumbnailCache.markRequested(thumbnailFileId)) {
+                      ThumbnailCache.downloadGate.withPermit {
+                          TelegramAuth.request(TdApi.DownloadFile(thumbnailFileId, 1, 0, 0, false)) { r ->
+                              if (r is TdApi.File) TdFileStateRegistry.update(r)
+                          }
+                          val path = TdFileStateRegistry.waitForPath(thumbnailFileId, 15000)
+                          if (path != null) {
+                              val full = withContext(Dispatchers.IO) {
+                                  decodeSampledFromFile(path, THUMB_PX)
+                              }
+                              if (full != null) {
+                                  ThumbnailCache.putFull(thumbnailFileId, full)
+                                  bitmap = full
+                              }
+                          }
+                      }
+                  }
+              }
+
+              Box(
+                  modifier = modifier
+                      .size(64.dp)
+                      .clip(RoundedCornerShape(8.dp))
+                      .background(MaterialTheme.colorScheme.surfaceVariant)
+              ) {
+                  val b = bitmap
+                  if (b != null) {
+                      Image(
+                          bitmap = b.asImageBitmap(),
+                          contentDescription = null,
+                          contentScale = ContentScale.Crop,
+                          modifier = Modifier.size(64.dp)
+                      )
+                  }
+              }
+          }
+          KOTLIN_EOF
+
+      - name: Verify file was written correctly
+        run: |
+          if [ ! -s app/src/main/java/com/tgmedia/app/ui/channel/ThumbnailImage.kt ]; then
+            echo "ERROR: ThumbnailImage.kt is empty or missing"
+            exit 1
+          fi
+          LINES=$(wc -l < app/src/main/java/com/tgmedia/app/ui/channel/ThumbnailImage.kt)
+          echo "File has $LINES lines"
+          if [ "$LINES" -lt 100 ]; then
+            echo "ERROR: file looks too short, something was cut off"
+            exit 1
+          fi
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Phase 04 part 4: bound concurrent thumbnail downloads to 3 and downsample bitmaps"
+          git push
+
+      - name: Add TDLib (Java + arm64 native library)
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d tdx
+          mkdir -p app/src/main/java/org/drinkless/tdlib app/src/main/jniLibs/arm64-v8a
+          cp tdx/tdlib/java/org/drinkless/tdlib/*.java app/src/main/java/org/drinkless/tdlib/
+          cp tdx/tdlib/libs/arm64-v8a/libtdjni.so app/src/main/jniLibs/arm64-v8a/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-phase04-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
