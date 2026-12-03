@@ -1,0 +1,410 @@
+name: Phase 04 Part 2 (thumbnail UI + search box, build)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+      TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+    steps:
+      - name: Check secrets exist
+        run: |
+          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ] || [ -z "$TG_CHANNEL" ]; then
+            echo "ERROR: TG_API_ID, TG_API_HASH or TG_CHANNEL secret is missing"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Check part 1 was run
+        run: |
+          if ! grep -q "miniThumbnail" app/src/main/java/com/tgmedia/app/telegram/ChannelRepository.kt; then
+            echo "ERROR: Run Phase 04 Part 1 first"
+            exit 1
+          fi
+
+      - name: Ensure stable debug keystore
+        run: |
+          mkdir -p keystore
+          if [ ! -f keystore/debug.keystore ]; then
+            keytool -genkeypair -v -keystore keystore/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=TG Media Debug, OU=Dev, O=TG Media, L=Unknown, S=Unknown, C=US"
+          fi
+          grep -qxF '!keystore/debug.keystore' .gitignore || echo '!keystore/debug.keystore' >> .gitignore
+
+      - name: Write thumbnail component and updated ChannelScreen
+        run: |
+          rm -f app/src/main/java/com/tgmedia/app/ui/channel/ChannelScreen.kt
+          mkdir -p app/src/main/java/com/tgmedia/app/ui/channel
+
+          cat > app/src/main/java/com/tgmedia/app/ui/channel/ThumbnailImage.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.ui.channel
+
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import androidx.compose.foundation.Image
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.asImageBitmap
+          import androidx.compose.ui.layout.ContentScale
+          import androidx.compose.ui.unit.dp
+          import com.tgmedia.app.telegram.TdFileStateRegistry
+          import com.tgmedia.app.telegram.TelegramAuth
+          import org.drinkless.tdlib.TdApi
+
+          @Composable
+          fun ThumbnailImage(
+              miniThumbnail: ByteArray?,
+              thumbnailFileId: Int,
+              modifier: Modifier = Modifier
+          ) {
+              var bitmap by remember(thumbnailFileId) { mutableStateOf<Bitmap?>(null) }
+
+              LaunchedEffect(miniThumbnail, thumbnailFileId) {
+                  if (miniThumbnail != null && bitmap == null) {
+                      bitmap = runCatching {
+                          BitmapFactory.decodeByteArray(miniThumbnail, 0, miniThumbnail.size)
+                      }.getOrNull()
+                  }
+                  if (thumbnailFileId != 0) {
+                      TelegramAuth.request(TdApi.DownloadFile(thumbnailFileId, 1, 0, 0, false)) { r ->
+                          if (r is TdApi.File) TdFileStateRegistry.update(r)
+                      }
+                      val path = TdFileStateRegistry.waitForPath(thumbnailFileId, 15_000)
+                      if (path != null) {
+                          val full = runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+                          if (full != null) bitmap = full
+                      }
+                  }
+              }
+
+              Box(
+                  modifier = modifier
+                      .size(64.dp)
+                      .clip(RoundedCornerShape(8.dp))
+                      .background(MaterialTheme.colorScheme.surfaceVariant)
+              ) {
+                  val b = bitmap
+                  if (b != null) {
+                      Image(
+                          bitmap = b.asImageBitmap(),
+                          contentDescription = null,
+                          contentScale = ContentScale.Crop,
+                          modifier = Modifier.size(64.dp)
+                      )
+                  }
+              }
+          }
+          KOTLIN_EOF
+
+          cat > app/src/main/java/com/tgmedia/app/ui/channel/ChannelScreen.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.ui.channel
+
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.PaddingValues
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.width
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.itemsIndexed
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.Clear
+          import androidx.compose.material.icons.filled.Search
+          import androidx.compose.material3.Card
+          import androidx.compose.material3.CircularProgressIndicator
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.IconButton
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.OutlinedTextField
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.collectAsState
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import com.tgmedia.app.telegram.ChannelRepository
+          import com.tgmedia.app.telegram.ChannelState
+          import com.tgmedia.app.telegram.MediaItem
+          import com.tgmedia.app.telegram.TelegramAuth
+          import kotlinx.coroutines.delay
+          import java.text.DateFormat
+          import java.util.Date
+
+          @Composable
+          fun ChannelScreen(
+              modifier: Modifier = Modifier,
+              onPlayVideo: (fileId: Int) -> Unit,
+              onSaveOffline: (fileId: Int, sizeBytes: Long, title: String) -> Unit
+          ) {
+              val state by ChannelRepository.state.collectAsState()
+
+              LaunchedEffect(Unit) { ChannelRepository.connect() }
+
+              Column(modifier = modifier.fillMaxSize()) {
+                  Row(
+                      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                      verticalAlignment = Alignment.CenterVertically
+                  ) {
+                      val title = (state as? ChannelState.Ready)?.title ?: "TG Media"
+                      Text(
+                          text = title,
+                          style = MaterialTheme.typography.titleLarge,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                          modifier = Modifier.weight(1f)
+                      )
+                      TextButton(onClick = { ChannelRepository.connect() }) { Text("Refresh") }
+                      TextButton(onClick = { TelegramAuth.logout() }) { Text("Logout") }
+                  }
+
+                  if (state is ChannelState.Ready) {
+                      SearchBox()
+                  }
+
+                  when (val s = state) {
+                      is ChannelState.Idle, is ChannelState.Loading -> CenterBox { CircularProgressIndicator() }
+                      is ChannelState.NotFound -> CenterBox {
+                          Text("Channel not found. The channel name in this build may be wrong.")
+                      }
+                      is ChannelState.NotMember -> CenterBox {
+                          Text("You must be a member of the channel to view its media. Join the channel in Telegram, then tap Refresh.")
+                      }
+                      is ChannelState.Failed -> CenterBox {
+                          Text(s.message, color = MaterialTheme.colorScheme.error)
+                      }
+                      is ChannelState.Ready -> ReadyList(s, onPlayVideo, onSaveOffline)
+                  }
+              }
+          }
+
+          @Composable
+          private fun SearchBox() {
+              var text by remember { mutableStateOf("") }
+
+              LaunchedEffect(text) {
+                  delay(500)
+                  ChannelRepository.search(text)
+              }
+
+              OutlinedTextField(
+                  value = text,
+                  onValueChange = { text = it },
+                  singleLine = true,
+                  placeholder = { Text("Search in this channel") },
+                  leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                  trailingIcon = {
+                      if (text.isNotEmpty()) {
+                          IconButton(onClick = { text = "" }) {
+                              Icon(Icons.Filled.Clear, contentDescription = "Clear")
+                          }
+                      }
+                  },
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+              )
+          }
+
+          @Composable
+          private fun CenterBox(content: @Composable () -> Unit) {
+              Box(
+                  modifier = Modifier.fillMaxSize().padding(24.dp),
+                  contentAlignment = Alignment.Center
+              ) { content() }
+          }
+
+          @Composable
+          private fun ReadyList(
+              s: ChannelState.Ready,
+              onPlayVideo: (fileId: Int) -> Unit,
+              onSaveOffline: (fileId: Int, sizeBytes: Long, title: String) -> Unit
+          ) {
+              if (s.items.isEmpty() && s.endReached) {
+                  CenterBox {
+                      Text(if (s.query.isNotEmpty()) "No results for \"" + s.query + "\"" else "No photos or videos in this channel yet.")
+                  }
+                  return
+              }
+              if (s.items.isEmpty()) {
+                  CenterBox {
+                      if (s.error != null) {
+                          Text(s.error, color = MaterialTheme.colorScheme.error)
+                      } else {
+                          CircularProgressIndicator()
+                      }
+                  }
+                  return
+              }
+              LazyColumn(
+                  modifier = Modifier.fillMaxSize(),
+                  contentPadding = PaddingValues(16.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                  if (s.protectedContent) {
+                      item {
+                          Text(
+                              "This channel restricts saving content. Downloads will be disabled.",
+                              color = MaterialTheme.colorScheme.error,
+                              style = MaterialTheme.typography.bodySmall
+                          )
+                      }
+                  }
+                  itemsIndexed(s.items, key = { _, it -> it.messageId }) { index, item ->
+                      MediaRow(item, onPlayVideo, onSaveOffline)
+                      if (index == s.items.lastIndex && !s.endReached) {
+                          LaunchedEffect(s.items.size, s.query) { ChannelRepository.loadMore() }
+                      }
+                  }
+                  item {
+                      Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                          if (s.loadingMore) {
+                              CircularProgressIndicator()
+                          } else if (s.error != null) {
+                              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                  Text(s.error, color = MaterialTheme.colorScheme.error)
+                                  TextButton(onClick = { ChannelRepository.loadMore() }) { Text("Retry") }
+                              }
+                          } else if (s.endReached) {
+                              Text("End of list", style = MaterialTheme.typography.bodySmall)
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun MediaRow(
+              item: MediaItem,
+              onPlayVideo: (fileId: Int) -> Unit,
+              onSaveOffline: (fileId: Int, sizeBytes: Long, title: String) -> Unit
+          ) {
+              val isPlayableVideo = item.isVideo && item.videoFileId != 0
+              var base = Modifier.fillMaxWidth() as Modifier
+              if (isPlayableVideo) {
+                  base = base.clickable { onPlayVideo(item.videoFileId) }
+              }
+              Card(modifier = base) {
+                  Row(modifier = Modifier.padding(12.dp)) {
+                      ThumbnailImage(
+                          miniThumbnail = item.miniThumbnail,
+                          thumbnailFileId = item.thumbnailFileId
+                      )
+                      Spacer(Modifier.width(12.dp))
+                      Column(modifier = Modifier.weight(1f)) {
+                          val kind = if (item.isVideo) "VIDEO " + formatDuration(item.durationSec) else "PHOTO"
+                          Text(kind, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                          if (item.caption.isNotBlank()) {
+                              Spacer(Modifier.height(4.dp))
+                              Text(item.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                          }
+                          Spacer(Modifier.height(4.dp))
+                          val size = if (item.sizeBytes > 0) " | " + formatSize(item.sizeBytes) else ""
+                          Text(
+                              formatDate(item.date) + size,
+                              style = MaterialTheme.typography.bodySmall
+                          )
+                          if (isPlayableVideo) {
+                              Spacer(Modifier.height(4.dp))
+                              Row {
+                                  Text("Tap to play", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                  Spacer(Modifier.width(16.dp))
+                                  TextButton(onClick = {
+                                      onSaveOffline(item.videoFileId, item.sizeBytes, item.caption.ifBlank { "Video" })
+                                  }) { Text("Save offline") }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          private fun formatDate(seconds: Int): String {
+              val f = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+              return f.format(Date(seconds.toLong() * 1000L))
+          }
+
+          private fun formatDuration(sec: Int): String {
+              val m = sec / 60
+              val s = sec % 60
+              return String.format("%d:%02d", m, s)
+          }
+
+          private fun formatSize(bytes: Long): String {
+              val kb = 1024.0
+              val mb = kb * 1024
+              val gb = mb * 1024
+              return when {
+                  bytes >= gb -> String.format("%.2f GB", bytes / gb)
+                  bytes >= mb -> String.format("%.1f MB", bytes / mb)
+                  else -> String.format("%.0f KB", bytes / kb)
+              }
+          }
+          KOTLIN_EOF
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Phase 04 part 2: thumbnail display (minithumbnail + TDLib thumbnail) and in-channel search box"
+          git push
+
+      - name: Add TDLib (Java + arm64 native library)
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d tdx
+          mkdir -p app/src/main/java/org/drinkless/tdlib app/src/main/jniLibs/arm64-v8a
+          cp tdx/tdlib/java/org/drinkless/tdlib/*.java app/src/main/java/org/drinkless/tdlib/
+          cp tdx/tdlib/libs/arm64-v8a/libtdjni.so app/src/main/jniLibs/arm64-v8a/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build debug APK
+        run: gradle assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-phase04-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 14
