@@ -21,12 +21,14 @@ import com.tgmedia.app.ui.auth.AuthScreen
 import com.tgmedia.app.ui.channel.ChannelScreen
 import com.tgmedia.app.ui.player.PlayerScreen
 import com.tgmedia.app.ui.player.StreamingPlayerScreen
+import com.tgmedia.app.ui.settings.SettingsScreen
 import com.tgmedia.app.ui.theme.TGMediaTheme
 
 sealed class Screen {
     data object ChannelList : Screen()
     data class Stream(val startFileId: Int) : Screen()
     data class SaveOffline(val fileId: Int, val sizeBytes: Long, val title: String) : Screen()
+    data object Settings : Screen()
 }
 
 class MainActivity : ComponentActivity() {
@@ -51,7 +53,8 @@ class MainActivity : ComponentActivity() {
                                 onPlayVideo = { fileId -> screen = Screen.Stream(fileId) },
                                 onSaveOffline = { fileId, sizeBytes, title ->
                                     screen = Screen.SaveOffline(fileId, sizeBytes, title)
-                                }
+                                },
+                                onOpenSettings = { screen = Screen.Settings }
                             )
                             is Screen.Stream -> {
                                 val items = ChannelRepository.videoItems()
@@ -67,6 +70,10 @@ class MainActivity : ComponentActivity() {
                                 fileId = s.fileId,
                                 totalSizeHint = s.sizeBytes,
                                 title = s.title,
+                                onBack = { screen = Screen.ChannelList },
+                                modifier = Modifier.padding(padding)
+                            )
+                            is Screen.Settings -> SettingsScreen(
                                 onBack = { screen = Screen.ChannelList },
                                 modifier = Modifier.padding(padding)
                             )

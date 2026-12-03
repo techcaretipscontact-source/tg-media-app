@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -51,7 +52,8 @@ import java.util.Date
 fun ChannelScreen(
     modifier: Modifier = Modifier,
     onPlayVideo: (fileId: Int) -> Unit,
-    onSaveOffline: (fileId: Int, sizeBytes: Long, title: String) -> Unit
+    onSaveOffline: (fileId: Int, sizeBytes: Long, title: String) -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val state by ChannelRepository.state.collectAsState()
 
@@ -71,6 +73,9 @@ fun ChannelScreen(
                 modifier = Modifier.weight(1f)
             )
             TextButton(onClick = { ChannelRepository.connect() }) { Text("Refresh") }
+            IconButton(onClick = onOpenSettings) {
+                Icon(Icons.Filled.Settings, contentDescription = "Settings")
+            }
             TextButton(onClick = { TelegramAuth.logout() }) { Text("Logout") }
         }
 
