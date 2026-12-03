@@ -34,6 +34,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tgmedia.app.telegram.ChannelRepository
@@ -94,6 +97,8 @@ fun ChannelScreen(
 @Composable
 private fun SearchBox() {
     var text by remember { mutableStateOf("") }
+    val focusManager = LocalFocusManager.current
+    val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(text) {
         delay(500)
@@ -108,12 +113,16 @@ private fun SearchBox() {
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
         trailingIcon = {
             if (text.isNotEmpty()) {
-                IconButton(onClick = { text = "" }) {
+                IconButton(onClick = {
+                    text = ""
+                    focusManager.clearFocus()
+                }) {
                     Icon(Icons.Filled.Clear, contentDescription = "Clear")
                 }
             }
         },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            .focusRequester(focusRequester)
     )
 }
 
@@ -158,6 +167,15 @@ private fun ReadyList(
                     "This channel restricts saving content. Downloads will be disabled.",
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        if (s.query.isNotEmpty()) {
+            item {
+                Text(
+                    "Found " + s.items.size + " result(s) so far for \"" + s.query + "\"",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }
