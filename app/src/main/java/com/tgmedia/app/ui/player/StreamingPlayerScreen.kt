@@ -7,6 +7,8 @@ import android.net.Uri
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +21,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Forward10
@@ -34,13 +38,9 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -73,6 +74,8 @@ import com.tgmedia.app.telegram.MediaItem
 import kotlinx.coroutines.delay
 
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+
+private enum class SettingsTab { SPEED, QUALITY, AUDIO }
 
 private fun formatTime(ms: Long): String {
     if (ms < 0) return "0:00"
@@ -102,16 +105,19 @@ fun StreamingPlayerScreen(
     var isFullscreen by remember { mutableStateOf(false) }
     var isLocked by remember { mutableStateOf(false) }
     var speed by remember { mutableStateOf(1f) }
-    var speedMenuOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var settingsTab by remember { mutableStateOf(SettingsTab.SPEED) }
     var controlsVisible by remember { mutableStateOf(true) }
     var brightnessHint by remember { mutableStateOf<Float?>(null) }
     var volumeHint by remember { mutableStateOf<Int?>(null) }
     var volumeAccum by remember { mutableStateOf(0f) }
     var showRewindPulse by remember { mutableStateOf(false) }
     var showForwardPulse by remember { mutableStateOf(false) }
+    var isFastForward by remember { mutableStateOf(false) }
 
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(0L) }
+    var bufferedMs by remember { mutableStateOf(0L) }
     var isDraggingSeek by remember { mutableStateOf(false) }
     var dragPositionMs by remember { mutableStateOf(0L) }
 
@@ -193,6 +199,7 @@ fun StreamingPlayerScreen(
                 positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 durationMs = exoPlayer.duration.coerceAtLeast(0L)
             }
+            bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
         }
     }
 
@@ -204,7 +211,7 @@ fun StreamingPlayerScreen(
     }
 
     LaunchedEffect(speed, exoPlayer) {
-        exoPlayer.setPlaybackSpeed(speed)
+        if (!isFastForward) exoPlayer.setPlaybackSpeed(speed)
     }
 
     LaunchedEffect(showRewindPulse) {
@@ -247,6 +254,19 @@ fun StreamingPlayerScreen(
                     modifier = Modifier.fillMaxSize()
                         .pointerInput(isLocked) {
                             detectTapGestures(
+                                onPress = {
+                                    tryAwaitRelease()
+                                    if (isFastForward) {
+                                        isFastForward = false
+                                        exoPlayer.setPlaybackSpeed(speed)
+                                    }
+                                },
+                                onLongPress = {
+                                    if (!isLocked) {
+                                        isFastForward = true
+                                        exoPlayer.setPlaybackSpeed(2f)
+                                    }
+                                },
                                 onTap = { controlsVisible = !controlsVisible },
                                 onDoubleTap = { offset ->
                                     if (!isLocked) {
@@ -318,6 +338,15 @@ fun StreamingPlayerScreen(
                 volumeHint?.let {
                     Text("Volume " + it, color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp))
                 }
+                if (isFastForward) {
+                    Text(
+                        "2x speed",
+                        color = Color.White,
+                        modifier = Modifier.align(Alignment.TopCenter).padding(12.dp)
+                            .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
 
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showRewindPulse,
@@ -355,18 +384,8 @@ fun StreamingPlayerScreen(
                                 maxLines = 1,
                                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                             )
-                            Box {
-                                IconButton(onClick = { speedMenuOpen = true }) {
-                                    Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = Color.White)
-                                }
-                                DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { speedMenuOpen = false }) {
-                                    SPEEDS.forEach { sp ->
-                                        DropdownMenuItem(
-                                            text = { Text(sp.toString() + "x" + if (sp == speed) "  ✓" else "") },
-                                            onClick = { speed = sp; speedMenuOpen = false }
-                                        )
-                                    }
-                                }
+                            IconButton(onClick = { settingsOpen = true }) {
+                                Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = Color.White)
                             }
                         }
 
@@ -416,23 +435,18 @@ fun StreamingPlayerScreen(
                         ) {
                             val shownPos = if (isDraggingSeek) dragPositionMs else positionMs
                             val durSafe = durationMs.coerceAtLeast(1L)
-                            Slider(
-                                value = (shownPos.toFloat() / durSafe.toFloat()).coerceIn(0f, 1f),
-                                onValueChange = { frac ->
-                                    isDraggingSeek = true
-                                    dragPositionMs = (frac * durSafe).toLong()
-                                },
-                                onValueChangeFinished = {
-                                    exoPlayer.seekTo(dragPositionMs)
-                                    positionMs = dragPositionMs
+                            SeekBar(
+                                playedFraction = (shownPos.toFloat() / durSafe.toFloat()).coerceIn(0f, 1f),
+                                bufferedFraction = (bufferedMs.toFloat() / durSafe.toFloat()).coerceIn(0f, 1f),
+                                onSeekStart = { isDraggingSeek = true },
+                                onSeekChange = { f -> dragPositionMs = (f * durSafe).toLong() },
+                                onSeekFinished = { f ->
+                                    val target = (f * durSafe).toLong()
+                                    exoPlayer.seekTo(target)
+                                    positionMs = target
                                     isDraggingSeek = false
                                 },
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color.White,
-                                    activeTrackColor = Color.White,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.3f)
-                                ),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.padding(vertical = 4.dp)
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -441,7 +455,7 @@ fun StreamingPlayerScreen(
                             ) {
                                 Text(formatTime(shownPos), color = Color.White, style = MaterialTheme.typography.labelSmall)
                                 if (isFullscreen) {
-                                    TextButton(onClick = { speedMenuOpen = true }) {
+                                    TextButton(onClick = { settingsOpen = true }) {
                                         Text(speed.toString() + "x", color = Color.White)
                                     }
                                 }
@@ -470,6 +484,67 @@ fun StreamingPlayerScreen(
                         Icon(Icons.Filled.Lock, contentDescription = "Unlock", tint = Color.White)
                     }
                 }
+
+                if (settingsOpen) {
+                    Box(
+                        modifier = Modifier.fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.5f))
+                            .clickable { settingsOpen = false }
+                    ) {
+                        Column(
+                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                .background(Color(0xFF1C1C1E))
+                                .clickable(enabled = true) { }
+                                .padding(16.dp)
+                        ) {
+                            Text("Settings", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                                Text(
+                                    "Speed",
+                                    color = if (settingsTab == SettingsTab.SPEED) Color.White else Color.Gray,
+                                    modifier = Modifier.clickable { settingsTab = SettingsTab.SPEED }
+                                )
+                                Text(
+                                    "Quality",
+                                    color = if (settingsTab == SettingsTab.QUALITY) Color.White else Color.Gray,
+                                    modifier = Modifier.clickable { settingsTab = SettingsTab.QUALITY }
+                                )
+                                Text(
+                                    "Audio",
+                                    color = if (settingsTab == SettingsTab.AUDIO) Color.White else Color.Gray,
+                                    modifier = Modifier.clickable { settingsTab = SettingsTab.AUDIO }
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            when (settingsTab) {
+                                SettingsTab.SPEED -> Column {
+                                    SPEEDS.forEach { sp ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth()
+                                                .clickable { speed = sp; isFastForward = false; exoPlayer.setPlaybackSpeed(sp) }
+                                                .padding(vertical = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(sp.toString() + "x", color = Color.White)
+                                            if (sp == speed) Text("✓", color = Color.White)
+                                        }
+                                    }
+                                }
+                                SettingsTab.QUALITY -> Text(
+                                    "Coming soon",
+                                    color = Color.Gray,
+                                    modifier = Modifier.padding(vertical = 24.dp)
+                                )
+                                SettingsTab.AUDIO -> Text(
+                                    "Coming soon",
+                                    color = Color.Gray,
+                                    modifier = Modifier.padding(vertical = 24.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -493,6 +568,65 @@ fun StreamingPlayerScreen(
                 "Episode " + (index + 1) + " of " + items.size,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SeekBar(
+    playedFraction: Float,
+    bufferedFraction: Float,
+    onSeekStart: () -> Unit,
+    onSeekChange: (Float) -> Unit,
+    onSeekFinished: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(24.dp)
+            .pointerInput(Unit) {
+                var lastFrac = playedFraction
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        lastFrac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        onSeekStart()
+                        onSeekChange(lastFrac)
+                    },
+                    onDragEnd = { onSeekFinished(lastFrac) },
+                    onDragCancel = { },
+                    onHorizontalDrag = { change, _ ->
+                        lastFrac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        onSeekChange(lastFrac)
+                    }
+                )
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { offset ->
+                    val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                    onSeekStart()
+                    onSeekChange(f)
+                    onSeekFinished(f)
+                })
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
+                .background(Color.White.copy(alpha = 0.25f))
+        )
+        Box(
+            Modifier.fillMaxWidth(bufferedFraction.coerceIn(0f, 1f)).height(3.dp).clip(RoundedCornerShape(2.dp))
+                .background(Color.White.copy(alpha = 0.5f))
+        )
+        Box(Modifier.fillMaxWidth(playedFraction.coerceIn(0.0001f, 1f))) {
+            Box(
+                Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
+                    .background(Color.White)
+            )
+            Box(
+                Modifier.align(Alignment.CenterEnd).size(12.dp).clip(CircleShape).background(Color.White)
             )
         }
     }
