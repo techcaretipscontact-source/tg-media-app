@@ -1,0 +1,28 @@
+name: Show TDLib API 4
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  show:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download TDLib from release
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d x
+
+      - name: Show chat list classes
+        run: |
+          set +e
+          F=x/tdlib/java/org/drinkless/tdlib/TdApi.java
+          for C in GetChats ChatLists ChatListMain LoadChats Chats SupergroupFullInfo Supergroup ChatTypeSupergroup SendMessage InputMessageText InputMessagePhoto InputFileLocal; do
+            echo "=== $C ==="
+            awk -v c="$C" '$0 ~ "public static class "c" extends" {p=1} p {print} p && /public int getConstructor/ {exit}' $F | grep "public" | grep -vE "getConstructor|CONSTRUCTOR|\("
+          done
