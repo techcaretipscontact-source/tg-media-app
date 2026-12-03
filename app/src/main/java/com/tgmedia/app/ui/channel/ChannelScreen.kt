@@ -10,19 +10,28 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,6 +40,7 @@ import com.tgmedia.app.telegram.ChannelRepository
 import com.tgmedia.app.telegram.ChannelState
 import com.tgmedia.app.telegram.MediaItem
 import com.tgmedia.app.telegram.TelegramAuth
+import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 
@@ -61,6 +71,10 @@ fun ChannelScreen(
             TextButton(onClick = { TelegramAuth.logout() }) { Text("Logout") }
         }
 
+        if (state is ChannelState.Ready) {
+            SearchBox()
+        }
+
         when (val s = state) {
             is ChannelState.Idle, is ChannelState.Loading -> CenterBox { CircularProgressIndicator() }
             is ChannelState.NotFound -> CenterBox {
@@ -78,6 +92,32 @@ fun ChannelScreen(
 }
 
 @Composable
+private fun SearchBox() {
+    var text by remember { mutableStateOf("") }
+
+    LaunchedEffect(text) {
+        delay(500)
+        ChannelRepository.search(text)
+    }
+
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        singleLine = true,
+        placeholder = { Text("Search in this channel") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = {
+            if (text.isNotEmpty()) {
+                IconButton(onClick = { text = "" }) {
+                    Icon(Icons.Filled.Clear, contentDescription = "Clear")
+                }
+            }
+        },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+    )
+}
+
+@Composable
 private fun CenterBox(content: @Composable () -> Unit) {
     Box(
         modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -92,7 +132,9 @@ private fun ReadyList(
     onSaveOffline: (fileId: Int, sizeBytes: Long, title: String) -> Unit
 ) {
     if (s.items.isEmpty() && s.endReached) {
-        CenterBox { Text("No photos or videos in this channel yet.") }
+        CenterBox {
+            Text(if (s.query.isNotEmpty()) "No results for \"" + s.query + "\"" else "No photos or videos in this channel yet.")
+        }
         return
     }
     if (s.items.isEmpty()) {
@@ -122,7 +164,7 @@ private fun ReadyList(
         itemsIndexed(s.items, key = { _, it -> it.messageId }) { index, item ->
             MediaRow(item, onPlayVideo, onSaveOffline)
             if (index == s.items.lastIndex && !s.endReached) {
-                LaunchedEffect(s.items.size) { ChannelRepository.loadMore() }
+                LaunchedEffect(s.items.size, s.query) { ChannelRepository.loadMore() }
             }
         }
         item {
@@ -154,27 +196,34 @@ private fun MediaRow(
         base = base.clickable { onPlayVideo(item.videoFileId) }
     }
     Card(modifier = base) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            val kind = if (item.isVideo) "VIDEO " + formatDuration(item.durationSec) else "PHOTO"
-            Text(kind, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            if (item.caption.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(item.caption, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            }
-            Spacer(Modifier.height(4.dp))
-            val size = if (item.sizeBytes > 0) " | " + formatSize(item.sizeBytes) else ""
-            Text(
-                formatDate(item.date) + size,
-                style = MaterialTheme.typography.bodySmall
+        Row(modifier = Modifier.padding(12.dp)) {
+            ThumbnailImage(
+                miniThumbnail = item.miniThumbnail,
+                thumbnailFileId = item.thumbnailFileId
             )
-            if (isPlayableVideo) {
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                val kind = if (item.isVideo) "VIDEO " + formatDuration(item.durationSec) else "PHOTO"
+                Text(kind, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                if (item.caption.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(item.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
                 Spacer(Modifier.height(4.dp))
-                Row {
-                    Text("Tap to play", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(16.dp))
-                    TextButton(onClick = {
-                        onSaveOffline(item.videoFileId, item.sizeBytes, item.caption.ifBlank { "Video" })
-                    }) { Text("Save offline") }
+                val size = if (item.sizeBytes > 0) " | " + formatSize(item.sizeBytes) else ""
+                Text(
+                    formatDate(item.date) + size,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (isPlayableVideo) {
+                    Spacer(Modifier.height(4.dp))
+                    Row {
+                        Text("Tap to play", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(16.dp))
+                        TextButton(onClick = {
+                            onSaveOffline(item.videoFileId, item.sizeBytes, item.caption.ifBlank { "Video" })
+                        }) { Text("Save offline") }
+                    }
                 }
             }
         }
