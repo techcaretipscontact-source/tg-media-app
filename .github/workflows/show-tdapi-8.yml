@@ -1,0 +1,32 @@
+name: Show TDLib API 8
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  show:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download TDLib from release
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d x
+
+      - name: Print InputPhoto, InputFile, GetChatHistory full
+        run: |
+          F=x/tdlib/java/org/drinkless/tdlib/TdApi.java
+          echo "===== InputPhoto ====="
+          grep -n -A 20 "class InputPhoto extends" "$F" | head -25
+          echo ""
+          echo "===== InputFile base (search any form) ====="
+          grep -n "class InputFile\|interface InputFile\|abstract.*InputFile " "$F" | head -10
+          echo ""
+          echo "===== GetChatHistory full ====="
+          grep -n -A 20 "class GetChatHistory extends" "$F" | head -25
+          exit 0
