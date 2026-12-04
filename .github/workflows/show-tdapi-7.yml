@@ -1,0 +1,35 @@
+name: Show TDLib API 7
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  show:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download TDLib from release
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d x
+
+      - name: Print full InputMessagePhoto and InputFile and GetChatHistory details
+        run: |
+          F=x/tdlib/java/org/drinkless/tdlib/TdApi.java
+          echo "===== InputMessagePhoto ====="
+          grep -n -A 15 "class InputMessagePhoto extends" "$F" | head -20
+          echo ""
+          echo "===== InputFile (interface/base) ====="
+          grep -n -B1 -A 6 "interface InputFile" "$F" | head -20
+          echo ""
+          echo "===== InputThumbnail ====="
+          grep -n -A 8 "class InputThumbnail extends" "$F" | head -12
+          echo ""
+          echo "===== GetChatHistory ====="
+          grep -n -A 8 "class GetChatHistory extends" "$F" | head -12
+          exit 0
