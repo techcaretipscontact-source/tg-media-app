@@ -1,0 +1,35 @@
+name: Show TDLib API 6
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  show:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download TDLib from release
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d x
+
+      - name: Count MessageTopic occurrences
+        run: |
+          F=x/tdlib/java/org/drinkless/tdlib/TdApi.java
+          echo "Total occurrences of MessageTopic:"
+          grep -c "MessageTopic" "$F" || echo "0"
+          echo "---"
+          echo "File exists check:"
+          ls -la "$F"
+          exit 0
+
+      - name: Print context around each MessageTopic occurrence
+        run: |
+          F=x/tdlib/java/org/drinkless/tdlib/TdApi.java
+          grep -n -A 4 "MessageTopic" "$F" | head -150
+          exit 0
