@@ -26,5 +26,7 @@ jobs:
             echo "=== $C ==="
             awk -v c="$C" '$0 ~ "public static class "c" extends" {p=1} p {print} p && /public int getConstructor/ {exit}' $F | grep "public" | grep -vE "getConstructor|CONSTRUCTOR|\("
           done
-          echo "=== search for 'interface MessageTopic' ==="
-          grep -n "interface MessageTopic" $F
+          echo "=== search for MessageTopic interface or class ==="
+          grep -n "MessageTopic" $F | head -20
+          echo "done"
+          exit 0
