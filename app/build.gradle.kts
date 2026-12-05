@@ -7,6 +7,8 @@ plugins {
 val tgApiId: Int = System.getenv("TG_API_ID")?.trim()?.toIntOrNull() ?: 0
 val tgApiHash: String = System.getenv("TG_API_HASH")?.trim() ?: ""
 val tgChannel: String = (System.getenv("TG_CHANNEL")?.trim() ?: "").removePrefix("@")
+val tgAdminUserId: Long = System.getenv("TG_ADMIN_USER_ID")?.trim()?.toLongOrNull() ?: 0L
+val tgConfigChannelId: Long = System.getenv("TG_CONFIG_CHANNEL_ID")?.trim()?.toLongOrNull() ?: 0L
 
 android {
     namespace = "com.tgmedia.app"
@@ -16,15 +18,30 @@ android {
         applicationId = "com.tgmedia.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 7
+        versionName = "0.7.0"
 
         buildConfigField("int", "TG_API_ID", tgApiId.toString())
         buildConfigField("String", "TG_API_HASH", "\"" + tgApiHash + "\"")
         buildConfigField("String", "TG_CHANNEL", "\"" + tgChannel + "\"")
+        buildConfigField("long", "TG_ADMIN_USER_ID", tgAdminUserId.toString() + "L")
+        buildConfigField("long", "TG_CONFIG_CHANNEL_ID", tgConfigChannelId.toString() + "L")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    flavorDimensions += "role"
+    productFlavors {
+        create("standard") {
+            dimension = "role"
+            resValue("string", "app_name", "TG Media")
+        }
+        create("admin") {
+            dimension = "role"
+            applicationIdSuffix = ".admin"
+            resValue("string", "app_name", "TG Media Admin")
         }
     }
 

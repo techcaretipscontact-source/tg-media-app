@@ -8,11 +8,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.drinkless.tdlib.TdApi
 import org.json.JSONObject
 
-data class MediaOverride(
-    val title: String?,
-    val thumbnailFileId: Int
-)
-
 object ConfigRepository {
     private val _overrides = MutableStateFlow<Map<Long, MediaOverride>>(emptyMap())
     val overrides: StateFlow<Map<Long, MediaOverride>> = _overrides.asStateFlow()
@@ -31,7 +26,7 @@ object ConfigRepository {
         _status.value = "Loading overrides..."
         TelegramAuth.request(TdApi.GetChat(chatId)) { chatResult ->
             if (chatResult !is TdApi.Chat) {
-                _status.value = "Could not open config channel. Make sure the app's account can see it."
+                _status.value = "Could not open config channel. Make sure the account can see it."
                 return@request
             }
             collectPage(chatId, 0L, linkedMapOf(), 0)
