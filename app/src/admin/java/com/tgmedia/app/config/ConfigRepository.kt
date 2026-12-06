@@ -15,28 +15,59 @@ object ConfigRepository {
     private val _status = MutableStateFlow("")
     val status: StateFlow<String> = _status.asStateFlow()
 
+    private const val NOT_SET_MESSAGE =
+        "Config channel ID is missing or not a number. Set TG_CONFIG_CHANNEL_ID to the numeric ID (like -1001234567890) and rebuild."
+    private const val NOT_FOUND_MESSAGE =
+        "Config channel not found. Check the numeric ID (it starts with -100) and that this account is a member of the channel."
+
     private fun configChatId(): Long = BuildConfig.TG_CONFIG_CHANNEL_ID
+
+    // TDLib only knows a chat after it has been loaded in this session.
+    // Try GetChat first; if it fails, load the chat list and try again.
+    private fun ensureChat(chatId: Long, onResult: (String?) -> Unit) {
+        TelegramAuth.request(TdApi.GetChat(chatId)) { first ->
+            if (first is TdApi.Chat) {
+                onResult(null)
+            } else {
+                TelegramAuth.request(TdApi.LoadChats(TdApi.ChatListMain(), 200)) { _ ->
+                    TelegramAuth.request(TdApi.GetChats(TdApi.ChatListMain(), 200)) { _ ->
+                        TelegramAuth.request(TdApi.GetChat(chatId)) { second ->
+                            if (second is TdApi.Chat) {
+                                onResult(null)
+                            } else {
+                                onResult(NOT_FOUND_MESSAGE)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     fun refresh() {
         val chatId = configChatId()
         if (chatId == 0L) {
-            _status.value = "Config channel is not set up in this build."
+            _status.value = NOT_SET_MESSAGE
             return
         }
         _status.value = "Loading overrides..."
-        TelegramAuth.request(TdApi.GetChat(chatId)) { chatResult ->
-            if (chatResult !is TdApi.Chat) {
-                _status.value = "Could not open config channel. Make sure the account can see it."
-                return@request
+        ensureChat(chatId) { problem ->
+            if (problem != null) {
+                _status.value = problem
+                return@ensureChat
             }
             collectPage(chatId, 0L, linkedMapOf(), 0)
         }
     }
 
+    private fun finish(acc: LinkedHashMap<Long, MediaOverride>) {
+        _overrides.value = acc.toMap()
+        _status.value = "Loaded " + acc.size + " override(s)."
+    }
+
     private fun collectPage(chatId: Long, fromMessageId: Long, acc: LinkedHashMap<Long, MediaOverride>, pageCount: Int) {
         if (pageCount >= 20) {
-            _overrides.value = acc.toMap()
-            _status.value = "Loaded " + acc.size + " override(s)."
+            finish(acc)
             return
         }
         val query = TdApi.GetChatHistory()
@@ -48,8 +79,7 @@ object ConfigRepository {
 
         TelegramAuth.request(query) { r ->
             if (r !is TdApi.Messages || r.messages.isNullOrEmpty()) {
-                _overrides.value = acc.toMap()
-                _status.value = "Loaded " + acc.size + " override(s)."
+                finish(acc)
                 return@request
             }
             for (m in r.messages) {
@@ -67,9 +97,8 @@ object ConfigRepository {
                 }
             }
             val last = r.messages.last()
-            if (r.messages.size < 5) {
-                _overrides.value = acc.toMap()
-                _status.value = "Loaded " + acc.size + " override(s)."
+            if (last.id == fromMessageId) {
+                finish(acc)
             } else {
                 collectPage(chatId, last.id, acc, pageCount + 1)
             }
@@ -102,12 +131,33 @@ object ConfigRepository {
         }
     }
 
-    fun submitTextOverride(targetMessageId: Long, title: String, onDone: (Boolean, String?) -> Unit) {
+    private fun sendToConfig(content: TdApi.InputMessageContent, onDone: (Boolean, String?) -> Unit) {
         val chatId = configChatId()
         if (chatId == 0L) {
-            onDone(false, "Config channel not set up")
+            onDone(false, NOT_SET_MESSAGE)
             return
         }
+        ensureChat(chatId) { problem ->
+            if (problem != null) {
+                onDone(false, problem)
+                return@ensureChat
+            }
+            val send = TdApi.SendMessage()
+            send.chatId = chatId
+            send.inputMessageContent = content
+            TelegramAuth.request(send) { r ->
+                if (r is TdApi.Message) {
+                    onDone(true, null)
+                } else if (r is TdApi.Error) {
+                    onDone(false, (r.message ?: "Unknown error") + " (" + r.code + ")")
+                } else {
+                    onDone(false, "No response from Telegram")
+                }
+            }
+        }
+    }
+
+    fun submitTextOverride(targetMessageId: Long, title: String, onDone: (Boolean, String?) -> Unit) {
         val json = JSONObject()
         json.put("id", targetMessageId)
         json.put("title", title)
@@ -120,27 +170,10 @@ object ConfigRepository {
         inputText.text = formatted
         inputText.clearDraft = false
 
-        val send = TdApi.SendMessage()
-        send.chatId = chatId
-        send.inputMessageContent = inputText
-
-        TelegramAuth.request(send) { r ->
-            if (r is TdApi.Message) {
-                onDone(true, null)
-            } else if (r is TdApi.Error) {
-                onDone(false, (r.message ?: "Unknown error") + " (" + r.code + ")")
-            } else {
-                onDone(false, "No response from Telegram")
-            }
-        }
+        sendToConfig(inputText, onDone)
     }
 
     fun submitPhotoOverride(targetMessageId: Long, title: String, localImagePath: String, onDone: (Boolean, String?) -> Unit) {
-        val chatId = configChatId()
-        if (chatId == 0L) {
-            onDone(false, "Config channel not set up")
-            return
-        }
         val json = JSONObject()
         json.put("id", targetMessageId)
         json.put("title", title)
@@ -159,18 +192,6 @@ object ConfigRepository {
         inputMessagePhoto.photo = inputPhoto
         inputMessagePhoto.caption = formatted
 
-        val send = TdApi.SendMessage()
-        send.chatId = chatId
-        send.inputMessageContent = inputMessagePhoto
-
-        TelegramAuth.request(send) { r ->
-            if (r is TdApi.Message) {
-                onDone(true, null)
-            } else if (r is TdApi.Error) {
-                onDone(false, (r.message ?: "Unknown error") + " (" + r.code + ")")
-            } else {
-                onDone(false, "No response from Telegram")
-            }
-        }
+        sendToConfig(inputMessagePhoto, onDone)
     }
 }
