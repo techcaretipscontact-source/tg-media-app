@@ -1,0 +1,120 @@
+name: Phase Settings Scroll (make Settings scrollable, show config channel ID in build, admin build)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+      TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+      TG_ADMIN_USER_ID: ${{ secrets.TG_ADMIN_USER_ID }}
+      TG_CONFIG_CHANNEL_ID: ${{ secrets.TG_CONFIG_CHANNEL_ID }}
+    steps:
+      - name: Check secrets
+        run: |
+          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ] || [ -z "$TG_CHANNEL" ]; then
+            echo "ERROR: core secret missing"
+            exit 1
+          fi
+          if [ -z "$TG_ADMIN_USER_ID" ] || [ -z "$TG_CONFIG_CHANNEL_ID" ]; then
+            echo "ERROR: TG_ADMIN_USER_ID or TG_CONFIG_CHANNEL_ID secret is missing"
+            exit 1
+          fi
+          CFG_ID="$(echo "$TG_CONFIG_CHANNEL_ID" | xargs)"
+          if ! [[ "$CFG_ID" =~ ^-?[0-9]+$ ]]; then
+            echo "ERROR: TG_CONFIG_CHANNEL_ID must be the numeric channel ID like -1001234567890 (not a username)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Ensure stable debug keystore
+        run: |
+          mkdir -p keystore
+          if [ ! -f keystore/debug.keystore ]; then
+            keytool -genkeypair -v -keystore keystore/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=TG Media Debug, OU=Dev, O=TG Media, L=Unknown, S=Unknown, C=US"
+          fi
+          grep -qxF '!keystore/debug.keystore' .gitignore || echo '!keystore/debug.keystore' >> .gitignore
+
+      - name: Patch SettingsScreen (safe to run again)
+        run: |
+          cat > /tmp/patch_settings.py <<'PY_EOF'
+          import sys
+
+          PATH = "app/src/main/java/com/tgmedia/app/ui/settings/SettingsScreen.kt"
+
+          with open(PATH, "r", encoding="utf-8") as f:
+              src = f.read()
+
+          if "verticalScroll" in src:
+              print("SettingsScreen already patched, nothing to do")
+              sys.exit(0)
+
+          pairs = [
+          ("import androidx.compose.foundation.clickable\n",
+           "import androidx.compose.foundation.clickable\nimport androidx.compose.foundation.rememberScrollState\nimport androidx.compose.foundation.verticalScroll\n"),
+          ("import com.tgmedia.app.telegram.TelegramAuth\n",
+           "import com.tgmedia.app.BuildConfig\nimport com.tgmedia.app.telegram.TelegramAuth\n"),
+          ("    Column(modifier = modifier.fillMaxSize().padding(16.dp)) {\n",
+           "    Column(modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {\n"),
+          ("                Button(onClick = {\n                    searching = true\n",
+           "                Text(\n                    \"Config channel ID in this build: \" + BuildConfig.TG_CONFIG_CHANNEL_ID,\n                    style = MaterialTheme.typography.bodySmall\n                )\n                Spacer(Modifier.height(8.dp))\n                Button(onClick = {\n                    searching = true\n"),
+          ]
+          for old, new in pairs:
+              n = src.count(old)
+              if n != 1:
+                  print("ERROR: expected exactly 1 match but found " + str(n) + " for:\n" + old)
+                  sys.exit(1)
+              src = src.replace(old, new)
+
+          with open(PATH, "w", encoding="utf-8") as f:
+              f.write(src)
+          print("patched " + PATH)
+          PY_EOF
+          python3 /tmp/patch_settings.py
+          grep -q "verticalScroll" app/src/main/java/com/tgmedia/app/ui/settings/SettingsScreen.kt || { echo "ERROR: SettingsScreen not patched"; exit 1; }
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Settings: scrollable screen, show config channel ID of this build"
+          git push
+
+      - name: Add TDLib (Java + arm64 native library)
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d tdx
+          mkdir -p app/src/main/java/org/drinkless/tdlib app/src/main/jniLibs/arm64-v8a
+          cp tdx/tdlib/java/org/drinkless/tdlib/*.java app/src/main/java/org/drinkless/tdlib/
+          cp tdx/tdlib/libs/arm64-v8a/libtdjni.so app/src/main/jniLibs/arm64-v8a/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build admin debug APK
+        run: gradle assembleAdminDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-admin-apk
+          path: app/build/outputs/apk/admin/debug/*.apk
+          retention-days: 14
