@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.tgmedia.app.BuildConfig
 import com.tgmedia.app.telegram.TelegramAuth
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.drinkless.tdlib.TdApi
@@ -62,7 +65,7 @@ fun SettingsScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize().padding(16.dp)) {
+    Column(modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         TextButton(onClick = onBack) { Text("Back") }
         Spacer(Modifier.height(8.dp))
         Text("Settings", style = MaterialTheme.typography.headlineSmall)
@@ -100,6 +103,11 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(12.dp))
 
+                Text(
+                    "Config channel ID in this build: " + BuildConfig.TG_CONFIG_CHANNEL_ID,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(8.dp))
                 Button(onClick = {
                     searching = true
                     searchError = null
