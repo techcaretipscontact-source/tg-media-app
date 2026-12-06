@@ -14,6 +14,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.tgmedia.app.config.AdminChecker
+import com.tgmedia.app.config.ConfigRepository
 import com.tgmedia.app.telegram.AuthState
 import com.tgmedia.app.telegram.ChannelRepository
 import com.tgmedia.app.telegram.TelegramAuth
@@ -43,7 +45,12 @@ class MainActivity : ComponentActivity() {
                     var screen by remember { mutableStateOf<Screen>(Screen.ChannelList) }
 
                     LaunchedEffect(auth) {
-                        if (auth !is AuthState.Ready) screen = Screen.ChannelList
+                        if (auth !is AuthState.Ready) {
+                            screen = Screen.ChannelList
+                        } else {
+                            AdminChecker.check()
+                            ConfigRepository.refresh()
+                        }
                     }
 
                     if (auth is AuthState.Ready) {

@@ -54,8 +54,16 @@ object ConfigRepository {
             }
             for (m in r.messages) {
                 val parsed = parseMessage(m)
-                if (parsed != null && !acc.containsKey(parsed.first)) {
-                    acc[parsed.first] = parsed.second
+                if (parsed != null) {
+                    val prev = acc[parsed.first]
+                    if (prev == null) {
+                        acc[parsed.first] = parsed.second
+                    } else {
+                        acc[parsed.first] = MediaOverride(
+                            title = prev.title ?: parsed.second.title,
+                            thumbnailFileId = if (prev.thumbnailFileId != 0) prev.thumbnailFileId else parsed.second.thumbnailFileId
+                        )
+                    }
                 }
             }
             val last = r.messages.last()

@@ -44,6 +44,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import com.tgmedia.app.config.ConfigRepository
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -98,6 +100,7 @@ fun StreamingPlayerScreen(
 
     var index by remember { mutableStateOf(startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))) }
     val current = items.getOrNull(index)
+    val overrides by ConfigRepository.overrides.collectAsState()
 
     var playerError by remember { mutableStateOf<String?>(null) }
     var isBuffering by remember { mutableStateOf(true) }
@@ -378,7 +381,7 @@ fun StreamingPlayerScreen(
                                 Icon(Icons.Filled.ExpandMore, contentDescription = "Back", tint = Color.White)
                             }
                             Text(
-                                current.caption.ifBlank { "Video" },
+                                (overrides[current.messageId]?.title?.takeIf { it.isNotBlank() } ?: current.caption).ifBlank { "Video" },
                                 color = Color.White,
                                 style = MaterialTheme.typography.titleSmall,
                                 maxLines = 1,

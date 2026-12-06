@@ -40,6 +40,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.tgmedia.app.config.AdminEditAction
+import com.tgmedia.app.config.ConfigRepository
+import com.tgmedia.app.config.MediaOverride
 import com.tgmedia.app.telegram.ChannelRepository
 import com.tgmedia.app.telegram.ChannelState
 import com.tgmedia.app.telegram.MediaItem
@@ -145,6 +148,7 @@ private fun ReadyList(
     onPlayVideo: (fileId: Int) -> Unit,
     onSaveOffline: (fileId: Int, sizeBytes: Long, title: String) -> Unit
 ) {
+    val overrides by ConfigRepository.overrides.collectAsState()
     if (s.items.isEmpty() && s.endReached) {
         CenterBox {
             Text(if (s.query.isNotEmpty()) "No results for \"" + s.query + "\"" else "No photos or videos in this channel yet.")
@@ -185,7 +189,7 @@ private fun ReadyList(
             }
         }
         itemsIndexed(s.items, key = { _, it -> it.messageId }) { index, item ->
-            MediaRow(item, onPlayVideo, onSaveOffline)
+            MediaRow(item, overrides[item.messageId], onPlayVideo, onSaveOffline)
             if (index == s.items.lastIndex && !s.endReached) {
                 LaunchedEffect(s.items.size, s.query) { ChannelRepository.loadMore() }
             }
@@ -210,10 +214,13 @@ private fun ReadyList(
 @Composable
 private fun MediaRow(
     item: MediaItem,
+    ov: MediaOverride?,
     onPlayVideo: (fileId: Int) -> Unit,
     onSaveOffline: (fileId: Int, sizeBytes: Long, title: String) -> Unit
 ) {
     val isPlayableVideo = item.isVideo && item.videoFileId != 0
+    val displayTitle = ov?.title?.takeIf { it.isNotBlank() } ?: item.caption
+    val customThumbId = ov?.thumbnailFileId ?: 0
     var base = Modifier.fillMaxWidth() as Modifier
     if (isPlayableVideo) {
         base = base.clickable { onPlayVideo(item.videoFileId) }
@@ -221,16 +228,16 @@ private fun MediaRow(
     Card(modifier = base) {
         Row(modifier = Modifier.padding(12.dp)) {
             ThumbnailImage(
-                miniThumbnail = item.miniThumbnail,
-                thumbnailFileId = item.thumbnailFileId
+                miniThumbnail = if (customThumbId != 0) null else item.miniThumbnail,
+                thumbnailFileId = if (customThumbId != 0) customThumbId else item.thumbnailFileId
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 val kind = if (item.isVideo) "VIDEO " + formatDuration(item.durationSec) else "PHOTO"
                 Text(kind, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                if (item.caption.isNotBlank()) {
+                if (displayTitle.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
-                    Text(item.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(displayTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(4.dp))
                 val size = if (item.sizeBytes > 0) " | " + formatSize(item.sizeBytes) else ""
@@ -238,13 +245,14 @@ private fun MediaRow(
                     formatDate(item.date) + size,
                     style = MaterialTheme.typography.bodySmall
                 )
+                AdminEditAction(messageId = item.messageId, currentTitle = displayTitle)
                 if (isPlayableVideo) {
                     Spacer(Modifier.height(4.dp))
                     Row {
                         Text("Tap to play", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(16.dp))
                         TextButton(onClick = {
-                            onSaveOffline(item.videoFileId, item.sizeBytes, item.caption.ifBlank { "Video" })
+                            onSaveOffline(item.videoFileId, item.sizeBytes, displayTitle.ifBlank { "Video" })
                         }) { Text("Save offline") }
                     }
                 }
