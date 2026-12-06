@@ -1,0 +1,446 @@
+name: Phase Edit UI (admin edit button, title/thumbnail dialog, apply overrides, build)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+      TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+      TG_ADMIN_USER_ID: ${{ secrets.TG_ADMIN_USER_ID }}
+      TG_CONFIG_CHANNEL_ID: ${{ secrets.TG_CONFIG_CHANNEL_ID }}
+    steps:
+      - name: Check secrets exist
+        run: |
+          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ] || [ -z "$TG_CHANNEL" ]; then
+            echo "ERROR: core secret missing"
+            exit 1
+          fi
+          if [ -z "$TG_ADMIN_USER_ID" ] || [ -z "$TG_CONFIG_CHANNEL_ID" ]; then
+            echo "ERROR: TG_ADMIN_USER_ID or TG_CONFIG_CHANNEL_ID secret is missing"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Check earlier phases were run
+        run: |
+          for f in app/src/admin/java/com/tgmedia/app/config/ConfigRepository.kt \
+                   app/src/standard/java/com/tgmedia/app/config/ConfigRepository.kt \
+                   app/src/main/java/com/tgmedia/app/config/MediaOverride.kt; do
+            if [ ! -f "$f" ]; then
+              echo "ERROR: $f missing. Run the config/flavor phases first."
+              exit 1
+            fi
+          done
+
+      - name: Ensure stable debug keystore
+        run: |
+          mkdir -p keystore
+          if [ ! -f keystore/debug.keystore ]; then
+            keytool -genkeypair -v -keystore keystore/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=TG Media Debug, OU=Dev, O=TG Media, L=Unknown, S=Unknown, C=US"
+          fi
+          grep -qxF '!keystore/debug.keystore' .gitignore || echo '!keystore/debug.keystore' >> .gitignore
+
+      - name: Write admin edit dialog (admin flavor) and no-op stub (standard flavor)
+        run: |
+          cat > app/src/admin/java/com/tgmedia/app/config/AdminEditAction.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.config
+
+          import android.content.Context
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import android.graphics.Matrix
+          import android.media.ExifInterface
+          import android.net.Uri
+          import androidx.activity.compose.rememberLauncherForActivityResult
+          import androidx.activity.result.contract.ActivityResultContracts
+          import androidx.compose.foundation.Image
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.layout.width
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.Edit
+          import androidx.compose.material.icons.filled.PhotoLibrary
+          import androidx.compose.material3.AlertDialog
+          import androidx.compose.material3.CircularProgressIndicator
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.OutlinedButton
+          import androidx.compose.material3.OutlinedTextField
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.collectAsState
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.rememberCoroutineScope
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.asImageBitmap
+          import androidx.compose.ui.layout.ContentScale
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.unit.dp
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.MainScope
+          import kotlinx.coroutines.delay
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+          import java.io.File
+          import java.io.FileOutputStream
+
+          @Composable
+          fun AdminEditAction(messageId: Long, currentTitle: String) {
+              val isAdmin by AdminChecker.isAdmin.collectAsState()
+              if (!isAdmin) return
+
+              var open by remember { mutableStateOf(false) }
+              TextButton(onClick = { open = true }) {
+                  Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.width(6.dp))
+                  Text("Edit")
+              }
+              if (open) {
+                  EditDialog(messageId = messageId, currentTitle = currentTitle, onDismiss = { open = false })
+              }
+          }
+
+          @Composable
+          private fun EditDialog(messageId: Long, currentTitle: String, onDismiss: () -> Unit) {
+              val context = LocalContext.current
+              val scope = rememberCoroutineScope()
+
+              var title by remember { mutableStateOf(currentTitle) }
+              var pickedPath by remember { mutableStateOf<String?>(null) }
+              var preview by remember { mutableStateOf<Bitmap?>(null) }
+              var saving by remember { mutableStateOf(false) }
+              var error by remember { mutableStateOf<String?>(null) }
+
+              val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+                  if (uri != null) {
+                      scope.launch {
+                          error = null
+                          val path = withContext(Dispatchers.IO) { prepareImage(context, uri) }
+                          if (path != null) {
+                              pickedPath = path
+                              preview = withContext(Dispatchers.IO) {
+                                  val o = BitmapFactory.Options()
+                                  o.inSampleSize = 4
+                                  BitmapFactory.decodeFile(path, o)
+                              }
+                          } else {
+                              error = "Could not read the selected image."
+                          }
+                      }
+                  }
+              }
+
+              fun save() {
+                  val newTitle = title.trim()
+                  val path = pickedPath
+                  if (path == null && newTitle == currentTitle.trim()) {
+                      onDismiss()
+                      return
+                  }
+                  saving = true
+                  error = null
+                  val done: (Boolean, String?) -> Unit = { ok, err ->
+                      scope.launch {
+                          saving = false
+                          if (ok) {
+                              onDismiss()
+                              MainScope().launch {
+                                  ConfigRepository.refresh()
+                                  delay(3000)
+                                  ConfigRepository.refresh()
+                              }
+                          } else {
+                              error = err ?: "Failed to save."
+                          }
+                      }
+                  }
+                  if (path != null) {
+                      ConfigRepository.submitPhotoOverride(messageId, newTitle, path, done)
+                  } else {
+                      ConfigRepository.submitTextOverride(messageId, newTitle, done)
+                  }
+              }
+
+              AlertDialog(
+                  onDismissRequest = { if (!saving) onDismiss() },
+                  title = { Text("Edit title and thumbnail") },
+                  text = {
+                      Column {
+                          OutlinedTextField(
+                              value = title,
+                              onValueChange = { title = it },
+                              label = { Text("Title") },
+                              enabled = !saving,
+                              modifier = Modifier.fillMaxWidth()
+                          )
+                          TextButton(onClick = { title = "" }, enabled = !saving) {
+                              Text("Clear (use original title)")
+                          }
+                          Spacer(Modifier.height(8.dp))
+                          Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                              Box(
+                                  modifier = Modifier
+                                      .size(72.dp)
+                                      .clip(RoundedCornerShape(8.dp))
+                                      .background(MaterialTheme.colorScheme.surfaceVariant)
+                              ) {
+                                  val b = preview
+                                  if (b != null) {
+                                      Image(
+                                          bitmap = b.asImageBitmap(),
+                                          contentDescription = null,
+                                          contentScale = ContentScale.Crop,
+                                          modifier = Modifier.size(72.dp)
+                                      )
+                                  }
+                              }
+                              Spacer(Modifier.width(12.dp))
+                              Column {
+                                  OutlinedButton(onClick = { picker.launch("image/*") }, enabled = !saving) {
+                                      Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                      Spacer(Modifier.width(6.dp))
+                                      Text("Choose thumbnail")
+                                  }
+                                  if (pickedPath == null) {
+                                      Text(
+                                          "No new image selected",
+                                          style = MaterialTheme.typography.bodySmall
+                                      )
+                                  }
+                              }
+                          }
+                          val e = error
+                          if (e != null) {
+                              Spacer(Modifier.height(8.dp))
+                              Text(e, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                          }
+                          if (saving) {
+                              Spacer(Modifier.height(12.dp))
+                              CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                          }
+                      }
+                  },
+                  confirmButton = {
+                      TextButton(onClick = { save() }, enabled = !saving) { Text("Save") }
+                  },
+                  dismissButton = {
+                      TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancel") }
+                  }
+              )
+          }
+
+          private fun prepareImage(context: Context, uri: Uri): String? {
+              return try {
+                  val resolver = context.contentResolver
+                  val bounds = BitmapFactory.Options()
+                  bounds.inJustDecodeBounds = true
+                  resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                  if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+                  var sample = 1
+                  while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1280) sample *= 2
+
+                  val opts = BitmapFactory.Options()
+                  opts.inSampleSize = sample
+                  var bmp = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+
+                  val rotation = runCatching {
+                      resolver.openInputStream(uri)?.use { s ->
+                          when (ExifInterface(s).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                              ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                              ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                              ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                              else -> 0f
+                          }
+                      }
+                  }.getOrNull() ?: 0f
+                  if (rotation != 0f) {
+                      val m = Matrix()
+                      m.postRotate(rotation)
+                      bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                  }
+
+                  val out = File(context.cacheDir, "thumb_" + System.currentTimeMillis() + ".jpg")
+                  FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+                  out.absolutePath
+              } catch (t: Throwable) {
+                  null
+              }
+          }
+          KOTLIN_EOF
+
+          cat > app/src/standard/java/com/tgmedia/app/config/AdminEditAction.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.config
+
+          import androidx.compose.runtime.Composable
+
+          @Composable
+          fun AdminEditAction(messageId: Long, currentTitle: String) {
+              // Standard build: no admin editing UI.
+          }
+          KOTLIN_EOF
+
+      - name: Patch existing files (wire overrides, edit button, player title)
+        run: |
+          cat > /tmp/patch_edit_ui.py <<'PY_EOF'
+          import sys
+
+          BASE = "app/src/main/java/com/tgmedia/app/"
+          ADMIN_CFG = "app/src/admin/java/com/tgmedia/app/config/ConfigRepository.kt"
+
+          def patch(path, pairs):
+              with open(path, "r", encoding="utf-8") as f:
+                  src = f.read()
+              for old, new in pairs:
+                  n = src.count(old)
+                  if n != 1:
+                      print("ERROR: expected exactly 1 match in " + path + " but found " + str(n) + " for:\n" + old)
+                      sys.exit(1)
+                  src = src.replace(old, new)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(src)
+              print("patched " + path)
+
+          # 1. Admin ConfigRepository: merge title/thumbnail across several messages for the same media
+          patch(ADMIN_CFG, [(
+          """                val parsed = parseMessage(m)
+                          if (parsed != null && !acc.containsKey(parsed.first)) {
+                              acc[parsed.first] = parsed.second
+                          }
+          """,
+          """                val parsed = parseMessage(m)
+                          if (parsed != null) {
+                              val prev = acc[parsed.first]
+                              if (prev == null) {
+                                  acc[parsed.first] = parsed.second
+                              } else {
+                                  acc[parsed.first] = MediaOverride(
+                                      title = prev.title ?: parsed.second.title,
+                                      thumbnailFileId = if (prev.thumbnailFileId != 0) prev.thumbnailFileId else parsed.second.thumbnailFileId
+                                  )
+                              }
+                          }
+          """)])
+
+          # 2. MainActivity: start admin check and override loading once logged in
+          patch(BASE + "MainActivity.kt", [
+          ("import com.tgmedia.app.telegram.AuthState\n",
+           "import com.tgmedia.app.config.AdminChecker\nimport com.tgmedia.app.config.ConfigRepository\nimport com.tgmedia.app.telegram.AuthState\n"),
+          ("                        if (auth !is AuthState.Ready) screen = Screen.ChannelList\n",
+           "                        if (auth !is AuthState.Ready) {\n                            screen = Screen.ChannelList\n                        } else {\n                            AdminChecker.check()\n                            ConfigRepository.refresh()\n                        }\n"),
+          ])
+
+          # 3. ChannelScreen: show overrides and the Edit button
+          patch(BASE + "ui/channel/ChannelScreen.kt", [
+          ("import com.tgmedia.app.telegram.ChannelRepository\n",
+           "import com.tgmedia.app.config.AdminEditAction\nimport com.tgmedia.app.config.ConfigRepository\nimport com.tgmedia.app.config.MediaOverride\nimport com.tgmedia.app.telegram.ChannelRepository\n"),
+          ("    if (s.items.isEmpty() && s.endReached) {\n",
+           "    val overrides by ConfigRepository.overrides.collectAsState()\n    if (s.items.isEmpty() && s.endReached) {\n"),
+          ("            MediaRow(item, onPlayVideo, onSaveOffline)\n",
+           "            MediaRow(item, overrides[item.messageId], onPlayVideo, onSaveOffline)\n"),
+          ("private fun MediaRow(\n    item: MediaItem,\n",
+           "private fun MediaRow(\n    item: MediaItem,\n    ov: MediaOverride?,\n"),
+          ("    val isPlayableVideo = item.isVideo && item.videoFileId != 0\n",
+           "    val isPlayableVideo = item.isVideo && item.videoFileId != 0\n"
+           "    val displayTitle = ov?.title?.takeIf { it.isNotBlank() } ?: item.caption\n"
+           "    val customThumbId = ov?.thumbnailFileId ?: 0\n"),
+          ("                miniThumbnail = item.miniThumbnail,\n                thumbnailFileId = item.thumbnailFileId\n",
+           "                miniThumbnail = if (customThumbId != 0) null else item.miniThumbnail,\n                thumbnailFileId = if (customThumbId != 0) customThumbId else item.thumbnailFileId\n"),
+          ("                if (item.caption.isNotBlank()) {\n                    Spacer(Modifier.height(4.dp))\n                    Text(item.caption, maxLines = 2, overflow = TextOverflow.Ellipsis)\n",
+           "                if (displayTitle.isNotBlank()) {\n                    Spacer(Modifier.height(4.dp))\n                    Text(displayTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)\n"),
+          ("                    style = MaterialTheme.typography.bodySmall\n                )\n                if (isPlayableVideo) {\n",
+           "                    style = MaterialTheme.typography.bodySmall\n                )\n                AdminEditAction(messageId = item.messageId, currentTitle = displayTitle)\n                if (isPlayableVideo) {\n"),
+          ("onSaveOffline(item.videoFileId, item.sizeBytes, item.caption.ifBlank { \"Video\" })",
+           "onSaveOffline(item.videoFileId, item.sizeBytes, displayTitle.ifBlank { \"Video\" })"),
+          ])
+
+          # 4. Player: show the overridden title
+          patch(BASE + "ui/player/StreamingPlayerScreen.kt", [
+          ("import androidx.compose.runtime.Composable\n",
+           "import androidx.compose.runtime.Composable\nimport androidx.compose.runtime.collectAsState\nimport com.tgmedia.app.config.ConfigRepository\n"),
+          ("    val current = items.getOrNull(index)\n",
+           "    val current = items.getOrNull(index)\n    val overrides by ConfigRepository.overrides.collectAsState()\n"),
+          ("                                current.caption.ifBlank { \"Video\" },\n",
+           "                                (overrides[current.messageId]?.title?.takeIf { it.isNotBlank() } ?: current.caption).ifBlank { \"Video\" },\n"),
+          ])
+          PY_EOF
+          python3 /tmp/patch_edit_ui.py
+
+      - name: Verify files
+        run: |
+          for f in app/src/admin/java/com/tgmedia/app/config/AdminEditAction.kt \
+                   app/src/standard/java/com/tgmedia/app/config/AdminEditAction.kt; do
+            if [ ! -s "$f" ]; then echo "ERROR: $f is empty or missing"; exit 1; fi
+          done
+          grep -q "AdminEditAction(messageId" app/src/main/java/com/tgmedia/app/ui/channel/ChannelScreen.kt || { echo "ERROR: ChannelScreen not patched"; exit 1; }
+          grep -q "ConfigRepository.refresh()" app/src/main/java/com/tgmedia/app/MainActivity.kt || { echo "ERROR: MainActivity not patched"; exit 1; }
+          grep -q "overrides\[current.messageId\]" app/src/main/java/com/tgmedia/app/ui/player/StreamingPlayerScreen.kt || { echo "ERROR: player not patched"; exit 1; }
+          wc -c app/src/admin/java/com/tgmedia/app/config/AdminEditAction.kt
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Edit UI: admin edit button + dialog (title/thumbnail), apply overrides in list and player"
+          git push
+
+      - name: Add TDLib (Java + arm64 native library)
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d tdx
+          mkdir -p app/src/main/java/org/drinkless/tdlib app/src/main/jniLibs/arm64-v8a
+          cp tdx/tdlib/java/org/drinkless/tdlib/*.java app/src/main/java/org/drinkless/tdlib/
+          cp tdx/tdlib/libs/arm64-v8a/libtdjni.so app/src/main/jniLibs/arm64-v8a/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build both flavor debug APKs
+        run: gradle assembleDebug --stacktrace
+
+      - name: List produced APKs
+        run: find app/build/outputs/apk -name "*.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-standard-apk
+          path: app/build/outputs/apk/standard/debug/*.apk
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-admin-apk
+          path: app/build/outputs/apk/admin/debug/*.apk
+          retention-days: 14
