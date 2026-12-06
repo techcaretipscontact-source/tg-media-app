@@ -1,0 +1,296 @@
+name: Phase Edit UI Fix (config channel loading, clearer errors, admin build)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+      TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+      TG_ADMIN_USER_ID: ${{ secrets.TG_ADMIN_USER_ID }}
+      TG_CONFIG_CHANNEL_ID: ${{ secrets.TG_CONFIG_CHANNEL_ID }}
+    steps:
+      - name: Check secrets
+        run: |
+          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ] || [ -z "$TG_CHANNEL" ]; then
+            echo "ERROR: core secret missing"
+            exit 1
+          fi
+          if [ -z "$TG_ADMIN_USER_ID" ] || [ -z "$TG_CONFIG_CHANNEL_ID" ]; then
+            echo "ERROR: TG_ADMIN_USER_ID or TG_CONFIG_CHANNEL_ID secret is missing"
+            exit 1
+          fi
+          CFG_ID="$(echo "$TG_CONFIG_CHANNEL_ID" | xargs)"
+          if ! [[ "$CFG_ID" =~ ^-?[0-9]+$ ]]; then
+            echo "ERROR: TG_CONFIG_CHANNEL_ID must be the numeric channel ID like -1001234567890 (not a username)."
+            exit 1
+          fi
+          case "$CFG_ID" in
+            -100*) echo "Config channel ID format looks right." ;;
+            *) echo "WARNING: channel IDs normally start with -100. Double-check TG_CONFIG_CHANNEL_ID." ;;
+          esac
+
+      - uses: actions/checkout@v4
+
+      - name: Ensure stable debug keystore
+        run: |
+          mkdir -p keystore
+          if [ ! -f keystore/debug.keystore ]; then
+            keytool -genkeypair -v -keystore keystore/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=TG Media Debug, OU=Dev, O=TG Media, L=Unknown, S=Unknown, C=US"
+          fi
+          grep -qxF '!keystore/debug.keystore' .gitignore || echo '!keystore/debug.keystore' >> .gitignore
+
+      - name: Write admin ConfigRepository
+        run: |
+          cat > app/src/admin/java/com/tgmedia/app/config/ConfigRepository.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.config
+
+          import com.tgmedia.app.BuildConfig
+          import com.tgmedia.app.telegram.TelegramAuth
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import org.drinkless.tdlib.TdApi
+          import org.json.JSONObject
+
+          object ConfigRepository {
+              private val _overrides = MutableStateFlow<Map<Long, MediaOverride>>(emptyMap())
+              val overrides: StateFlow<Map<Long, MediaOverride>> = _overrides.asStateFlow()
+
+              private val _status = MutableStateFlow("")
+              val status: StateFlow<String> = _status.asStateFlow()
+
+              private const val NOT_SET_MESSAGE =
+                  "Config channel ID is missing or not a number. Set TG_CONFIG_CHANNEL_ID to the numeric ID (like -1001234567890) and rebuild."
+              private const val NOT_FOUND_MESSAGE =
+                  "Config channel not found. Check the numeric ID (it starts with -100) and that this account is a member of the channel."
+
+              private fun configChatId(): Long = BuildConfig.TG_CONFIG_CHANNEL_ID
+
+              // TDLib only knows a chat after it has been loaded in this session.
+              // Try GetChat first; if it fails, load the chat list and try again.
+              private fun ensureChat(chatId: Long, onResult: (String?) -> Unit) {
+                  TelegramAuth.request(TdApi.GetChat(chatId)) { first ->
+                      if (first is TdApi.Chat) {
+                          onResult(null)
+                      } else {
+                          TelegramAuth.request(TdApi.LoadChats(TdApi.ChatListMain(), 200)) { _ ->
+                              TelegramAuth.request(TdApi.GetChats(TdApi.ChatListMain(), 200)) { _ ->
+                                  TelegramAuth.request(TdApi.GetChat(chatId)) { second ->
+                                      if (second is TdApi.Chat) {
+                                          onResult(null)
+                                      } else {
+                                          onResult(NOT_FOUND_MESSAGE)
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+
+              fun refresh() {
+                  val chatId = configChatId()
+                  if (chatId == 0L) {
+                      _status.value = NOT_SET_MESSAGE
+                      return
+                  }
+                  _status.value = "Loading overrides..."
+                  ensureChat(chatId) { problem ->
+                      if (problem != null) {
+                          _status.value = problem
+                          return@ensureChat
+                      }
+                      collectPage(chatId, 0L, linkedMapOf(), 0)
+                  }
+              }
+
+              private fun finish(acc: LinkedHashMap<Long, MediaOverride>) {
+                  _overrides.value = acc.toMap()
+                  _status.value = "Loaded " + acc.size + " override(s)."
+              }
+
+              private fun collectPage(chatId: Long, fromMessageId: Long, acc: LinkedHashMap<Long, MediaOverride>, pageCount: Int) {
+                  if (pageCount >= 20) {
+                      finish(acc)
+                      return
+                  }
+                  val query = TdApi.GetChatHistory()
+                  query.chatId = chatId
+                  query.fromMessageId = fromMessageId
+                  query.offset = 0
+                  query.limit = 100
+                  query.onlyLocal = false
+
+                  TelegramAuth.request(query) { r ->
+                      if (r !is TdApi.Messages || r.messages.isNullOrEmpty()) {
+                          finish(acc)
+                          return@request
+                      }
+                      for (m in r.messages) {
+                          val parsed = parseMessage(m)
+                          if (parsed != null) {
+                              val prev = acc[parsed.first]
+                              if (prev == null) {
+                                  acc[parsed.first] = parsed.second
+                              } else {
+                                  acc[parsed.first] = MediaOverride(
+                                      title = prev.title ?: parsed.second.title,
+                                      thumbnailFileId = if (prev.thumbnailFileId != 0) prev.thumbnailFileId else parsed.second.thumbnailFileId
+                                  )
+                              }
+                          }
+                      }
+                      val last = r.messages.last()
+                      if (last.id == fromMessageId) {
+                          finish(acc)
+                      } else {
+                          collectPage(chatId, last.id, acc, pageCount + 1)
+                      }
+                  }
+              }
+
+              private fun parseMessage(m: TdApi.Message): Pair<Long, MediaOverride>? {
+                  val content = m.content
+                  val jsonText: String
+                  var thumbFileId = 0
+                  when (content) {
+                      is TdApi.MessageText -> {
+                          jsonText = content.text?.text ?: return null
+                      }
+                      is TdApi.MessagePhoto -> {
+                          jsonText = content.caption?.text ?: return null
+                          val sizes = content.photo?.sizes
+                          val best = sizes?.maxByOrNull { it.width.toLong() * it.height.toLong() }
+                          thumbFileId = best?.photo?.id ?: 0
+                      }
+                      else -> return null
+                  }
+                  return try {
+                      val obj = JSONObject(jsonText)
+                      val targetId = obj.getLong("id")
+                      val title = if (obj.isNull("title")) null else obj.optString("title", null)
+                      Pair(targetId, MediaOverride(title = title, thumbnailFileId = thumbFileId))
+                  } catch (t: Throwable) {
+                      null
+                  }
+              }
+
+              private fun sendToConfig(content: TdApi.InputMessageContent, onDone: (Boolean, String?) -> Unit) {
+                  val chatId = configChatId()
+                  if (chatId == 0L) {
+                      onDone(false, NOT_SET_MESSAGE)
+                      return
+                  }
+                  ensureChat(chatId) { problem ->
+                      if (problem != null) {
+                          onDone(false, problem)
+                          return@ensureChat
+                      }
+                      val send = TdApi.SendMessage()
+                      send.chatId = chatId
+                      send.inputMessageContent = content
+                      TelegramAuth.request(send) { r ->
+                          if (r is TdApi.Message) {
+                              onDone(true, null)
+                          } else if (r is TdApi.Error) {
+                              onDone(false, (r.message ?: "Unknown error") + " (" + r.code + ")")
+                          } else {
+                              onDone(false, "No response from Telegram")
+                          }
+                      }
+                  }
+              }
+
+              fun submitTextOverride(targetMessageId: Long, title: String, onDone: (Boolean, String?) -> Unit) {
+                  val json = JSONObject()
+                  json.put("id", targetMessageId)
+                  json.put("title", title)
+
+                  val formatted = TdApi.FormattedText()
+                  formatted.text = json.toString()
+                  formatted.entities = arrayOf()
+
+                  val inputText = TdApi.InputMessageText()
+                  inputText.text = formatted
+                  inputText.clearDraft = false
+
+                  sendToConfig(inputText, onDone)
+              }
+
+              fun submitPhotoOverride(targetMessageId: Long, title: String, localImagePath: String, onDone: (Boolean, String?) -> Unit) {
+                  val json = JSONObject()
+                  json.put("id", targetMessageId)
+                  json.put("title", title)
+
+                  val formatted = TdApi.FormattedText()
+                  formatted.text = json.toString()
+                  formatted.entities = arrayOf()
+
+                  val inputFile = TdApi.InputFileLocal()
+                  inputFile.path = localImagePath
+
+                  val inputPhoto = TdApi.InputPhoto()
+                  inputPhoto.photo = inputFile
+
+                  val inputMessagePhoto = TdApi.InputMessagePhoto()
+                  inputMessagePhoto.photo = inputPhoto
+                  inputMessagePhoto.caption = formatted
+
+                  sendToConfig(inputMessagePhoto, onDone)
+              }
+          }
+          KOTLIN_EOF
+
+      - name: Verify file
+        run: |
+          F=app/src/admin/java/com/tgmedia/app/config/ConfigRepository.kt
+          if [ ! -s "$F" ]; then echo "ERROR: $F is empty or missing"; exit 1; fi
+          grep -q "private fun ensureChat" "$F" || { echo "ERROR: ensureChat missing"; exit 1; }
+          grep -q "private fun sendToConfig" "$F" || { echo "ERROR: sendToConfig missing"; exit 1; }
+          wc -c "$F"
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Fix: load config channel in TDLib before use, clearer errors"
+          git push
+
+      - name: Add TDLib (Java + arm64 native library)
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d tdx
+          mkdir -p app/src/main/java/org/drinkless/tdlib app/src/main/jniLibs/arm64-v8a
+          cp tdx/tdlib/java/org/drinkless/tdlib/*.java app/src/main/java/org/drinkless/tdlib/
+          cp tdx/tdlib/libs/arm64-v8a/libtdjni.so app/src/main/jniLibs/arm64-v8a/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build admin debug APK
+        run: gradle assembleAdminDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-admin-apk
+          path: app/build/outputs/apk/admin/debug/*.apk
+          retention-days: 14
