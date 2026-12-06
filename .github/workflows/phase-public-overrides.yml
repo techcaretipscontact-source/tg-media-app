@@ -1,0 +1,259 @@
+name: Phase Public Overrides (standard app reads config channel, both builds)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+      TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+      TG_ADMIN_USER_ID: ${{ secrets.TG_ADMIN_USER_ID }}
+      TG_CONFIG_CHANNEL_ID: ${{ secrets.TG_CONFIG_CHANNEL_ID }}
+      TG_CONFIG_CHANNEL_USERNAME: ${{ secrets.TG_CONFIG_CHANNEL_USERNAME }}
+    steps:
+      - name: Check secrets
+        run: |
+          if [ -z "$TG_API_ID" ] || [ -z "$TG_API_HASH" ] || [ -z "$TG_CHANNEL" ]; then
+            echo "ERROR: core secret missing"
+            exit 1
+          fi
+          if [ -z "$TG_ADMIN_USER_ID" ] || [ -z "$TG_CONFIG_CHANNEL_ID" ]; then
+            echo "ERROR: TG_ADMIN_USER_ID or TG_CONFIG_CHANNEL_ID secret is missing"
+            exit 1
+          fi
+          CFG_ID="$(echo "$TG_CONFIG_CHANNEL_ID" | xargs)"
+          if ! [[ "$CFG_ID" =~ ^-?[0-9]+$ ]]; then
+            echo "ERROR: TG_CONFIG_CHANNEL_ID must be the numeric channel ID like -1001234567890."
+            exit 1
+          fi
+          CFG_USER="$(echo "$TG_CONFIG_CHANNEL_USERNAME" | xargs)"
+          CFG_USER="${CFG_USER#https://t.me/}"
+          CFG_USER="${CFG_USER#@}"
+          if [ -z "$CFG_USER" ]; then
+            echo "ERROR: secret TG_CONFIG_CHANNEL_USERNAME is missing. Add the public username of the config channel (for example mychannel)."
+            exit 1
+          fi
+          if ! [[ "$CFG_USER" =~ ^[A-Za-z][A-Za-z0-9_]{4,31}$ ]]; then
+            echo "ERROR: TG_CONFIG_CHANNEL_USERNAME does not look like a Telegram username."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Ensure stable debug keystore
+        run: |
+          mkdir -p keystore
+          if [ ! -f keystore/debug.keystore ]; then
+            keytool -genkeypair -v -keystore keystore/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=TG Media Debug, OU=Dev, O=TG Media, L=Unknown, S=Unknown, C=US"
+          fi
+          grep -qxF '!keystore/debug.keystore' .gitignore || echo '!keystore/debug.keystore' >> .gitignore
+
+      - name: Write standard ConfigRepository (read-only overrides)
+        run: |
+          cat > app/src/standard/java/com/tgmedia/app/config/ConfigRepository.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.config
+
+          import com.tgmedia.app.BuildConfig
+          import com.tgmedia.app.telegram.TelegramAuth
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import org.drinkless.tdlib.TdApi
+          import org.json.JSONObject
+
+          // Standard build: read-only. Loads title/thumbnail overrides from the public config channel.
+          object ConfigRepository {
+              private val _overrides = MutableStateFlow<Map<Long, MediaOverride>>(emptyMap())
+              val overrides: StateFlow<Map<Long, MediaOverride>> = _overrides.asStateFlow()
+
+              private val _status = MutableStateFlow("")
+              val status: StateFlow<String> = _status.asStateFlow()
+
+              fun refresh() {
+                  val username = BuildConfig.TG_CONFIG_CHANNEL_USERNAME.trim().removePrefix("@")
+                  if (username.isEmpty()) {
+                      _status.value = "Config channel is not set up in this build."
+                      return
+                  }
+                  _status.value = "Loading overrides..."
+                  TelegramAuth.request(TdApi.SearchPublicChat(username)) { r ->
+                      if (r is TdApi.Chat) {
+                          collectPage(r.id, 0L, linkedMapOf(), 0)
+                      } else {
+                          _status.value = "Could not open the config channel."
+                      }
+                  }
+              }
+
+              private fun finish(acc: LinkedHashMap<Long, MediaOverride>) {
+                  _overrides.value = acc.toMap()
+                  _status.value = "Loaded " + acc.size + " override(s)."
+              }
+
+              private fun collectPage(chatId: Long, fromMessageId: Long, acc: LinkedHashMap<Long, MediaOverride>, pageCount: Int) {
+                  if (pageCount >= 20) {
+                      finish(acc)
+                      return
+                  }
+                  val query = TdApi.GetChatHistory()
+                  query.chatId = chatId
+                  query.fromMessageId = fromMessageId
+                  query.offset = 0
+                  query.limit = 100
+                  query.onlyLocal = false
+
+                  TelegramAuth.request(query) { r ->
+                      if (r !is TdApi.Messages || r.messages.isNullOrEmpty()) {
+                          finish(acc)
+                          return@request
+                      }
+                      for (m in r.messages) {
+                          val parsed = parseMessage(m)
+                          if (parsed != null) {
+                              val prev = acc[parsed.first]
+                              if (prev == null) {
+                                  acc[parsed.first] = parsed.second
+                              } else {
+                                  acc[parsed.first] = MediaOverride(
+                                      title = prev.title ?: parsed.second.title,
+                                      thumbnailFileId = if (prev.thumbnailFileId != 0) prev.thumbnailFileId else parsed.second.thumbnailFileId
+                                  )
+                              }
+                          }
+                      }
+                      val last = r.messages.last()
+                      if (last.id == fromMessageId) {
+                          finish(acc)
+                      } else {
+                          collectPage(chatId, last.id, acc, pageCount + 1)
+                      }
+                  }
+              }
+
+              private fun parseMessage(m: TdApi.Message): Pair<Long, MediaOverride>? {
+                  val content = m.content
+                  val jsonText: String
+                  var thumbFileId = 0
+                  when (content) {
+                      is TdApi.MessageText -> {
+                          jsonText = content.text?.text ?: return null
+                      }
+                      is TdApi.MessagePhoto -> {
+                          jsonText = content.caption?.text ?: return null
+                          val sizes = content.photo?.sizes
+                          val best = sizes?.maxByOrNull { it.width.toLong() * it.height.toLong() }
+                          thumbFileId = best?.photo?.id ?: 0
+                      }
+                      else -> return null
+                  }
+                  return try {
+                      val obj = JSONObject(jsonText)
+                      val targetId = obj.getLong("id")
+                      val title = if (obj.isNull("title")) null else obj.optString("title", null)
+                      Pair(targetId, MediaOverride(title = title, thumbnailFileId = thumbFileId))
+                  } catch (t: Throwable) {
+                      null
+                  }
+              }
+
+              fun submitTextOverride(targetMessageId: Long, title: String, onDone: (Boolean, String?) -> Unit) {
+                  onDone(false, "Not available in this build")
+              }
+
+              fun submitPhotoOverride(targetMessageId: Long, title: String, localImagePath: String, onDone: (Boolean, String?) -> Unit) {
+                  onDone(false, "Not available in this build")
+              }
+          }
+          KOTLIN_EOF
+
+      - name: Patch build.gradle.kts and ChannelScreen (safe to run again)
+        run: |
+          cat > /tmp/patch_public.py <<'PY_EOF'
+          import sys
+
+          def patch(path, marker, pairs):
+              with open(path, "r", encoding="utf-8") as f:
+                  src = f.read()
+              if marker in src:
+                  print("already patched: " + path)
+                  return
+              for old, new in pairs:
+                  n = src.count(old)
+                  if n != 1:
+                      print("ERROR: expected exactly 1 match in " + path + " but found " + str(n) + " for:\n" + old)
+                      sys.exit(1)
+                  src = src.replace(old, new)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(src)
+              print("patched " + path)
+
+          OLD_VAL = r'''val tgConfigChannelId: Long = System.getenv("TG_CONFIG_CHANNEL_ID")?.trim()?.toLongOrNull() ?: 0L''' + "\n"
+          NEW_VAL = r'''val tgConfigChannelUsername: String = (System.getenv("TG_CONFIG_CHANNEL_USERNAME")?.trim() ?: "").removePrefix("https://t.me/").removePrefix("@")''' + "\n"
+          OLD_FIELD = r'''        buildConfigField("long", "TG_CONFIG_CHANNEL_ID", tgConfigChannelId.toString() + "L")''' + "\n"
+          NEW_FIELD = r'''        buildConfigField("String", "TG_CONFIG_CHANNEL_USERNAME", "\"" + tgConfigChannelUsername + "\"")''' + "\n"
+
+          patch("app/build.gradle.kts", "TG_CONFIG_CHANNEL_USERNAME", [
+              (OLD_VAL, OLD_VAL + NEW_VAL),
+              (OLD_FIELD, OLD_FIELD + NEW_FIELD),
+          ])
+
+          patch("app/src/main/java/com/tgmedia/app/ui/channel/ChannelScreen.kt", "ChannelRepository.connect(); ConfigRepository.refresh()", [
+              ('TextButton(onClick = { ChannelRepository.connect() }) { Text("Refresh") }',
+               'TextButton(onClick = { ChannelRepository.connect(); ConfigRepository.refresh() }) { Text("Refresh") }'),
+          ])
+          PY_EOF
+          python3 /tmp/patch_public.py
+          grep -q "TG_CONFIG_CHANNEL_USERNAME" app/build.gradle.kts || { echo "ERROR: build.gradle.kts not patched"; exit 1; }
+          grep -q "ConfigRepository.refresh() }) { Text" app/src/main/java/com/tgmedia/app/ui/channel/ChannelScreen.kt || { echo "ERROR: ChannelScreen not patched"; exit 1; }
+          grep -q "SearchPublicChat" app/src/standard/java/com/tgmedia/app/config/ConfigRepository.kt || { echo "ERROR: standard ConfigRepository missing"; exit 1; }
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Standard app reads title/thumbnail overrides from the public config channel"
+          git push
+
+      - name: Add TDLib (Java + arm64 native library)
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d tdx
+          mkdir -p app/src/main/java/org/drinkless/tdlib app/src/main/jniLibs/arm64-v8a
+          cp tdx/tdlib/java/org/drinkless/tdlib/*.java app/src/main/java/org/drinkless/tdlib/
+          cp tdx/tdlib/libs/arm64-v8a/libtdjni.so app/src/main/jniLibs/arm64-v8a/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build both flavor debug APKs
+        run: gradle assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-standard-apk
+          path: app/build/outputs/apk/standard/debug/*.apk
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-admin-apk
+          path: app/build/outputs/apk/admin/debug/*.apk
+          retention-days: 14
