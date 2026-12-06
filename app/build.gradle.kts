@@ -9,6 +9,7 @@ val tgApiHash: String = System.getenv("TG_API_HASH")?.trim() ?: ""
 val tgChannel: String = (System.getenv("TG_CHANNEL")?.trim() ?: "").removePrefix("@")
 val tgAdminUserId: Long = System.getenv("TG_ADMIN_USER_ID")?.trim()?.toLongOrNull() ?: 0L
 val tgConfigChannelId: Long = System.getenv("TG_CONFIG_CHANNEL_ID")?.trim()?.toLongOrNull() ?: 0L
+val tgConfigChannelUsername: String = (System.getenv("TG_CONFIG_CHANNEL_USERNAME")?.trim() ?: "").removePrefix("https://t.me/").removePrefix("@")
 
 android {
     namespace = "com.tgmedia.app"
@@ -26,6 +27,7 @@ android {
         buildConfigField("String", "TG_CHANNEL", "\"" + tgChannel + "\"")
         buildConfigField("long", "TG_ADMIN_USER_ID", tgAdminUserId.toString() + "L")
         buildConfigField("long", "TG_CONFIG_CHANNEL_ID", tgConfigChannelId.toString() + "L")
+        buildConfigField("String", "TG_CONFIG_CHANNEL_USERNAME", "\"" + tgConfigChannelUsername + "\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a")

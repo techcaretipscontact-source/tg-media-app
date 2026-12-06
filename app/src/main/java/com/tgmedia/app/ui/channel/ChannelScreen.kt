@@ -75,7 +75,7 @@ fun ChannelScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            TextButton(onClick = { ChannelRepository.connect() }) { Text("Refresh") }
+            TextButton(onClick = { ChannelRepository.connect(); ConfigRepository.refresh() }) { Text("Refresh") }
             IconButton(onClick = onOpenSettings) {
                 Icon(Icons.Filled.Settings, contentDescription = "Settings")
             }
