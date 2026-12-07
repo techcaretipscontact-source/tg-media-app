@@ -16,13 +16,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.tgmedia.app.config.AdminChecker
 import com.tgmedia.app.config.ConfigRepository
+import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.telegram.AuthState
 import com.tgmedia.app.telegram.ChannelRepository
+import com.tgmedia.app.telegram.MediaItem
 import com.tgmedia.app.telegram.TelegramAuth
 import com.tgmedia.app.ui.auth.AuthScreen
 import com.tgmedia.app.ui.channel.ChannelScreen
 import com.tgmedia.app.ui.player.PlayerScreen
 import com.tgmedia.app.ui.player.StreamingPlayerScreen
+import com.tgmedia.app.ui.series.SeriesScreen
 import com.tgmedia.app.ui.settings.SettingsScreen
 import com.tgmedia.app.ui.theme.TGMediaTheme
 
@@ -31,6 +34,8 @@ sealed class Screen {
     data class Stream(val startFileId: Int) : Screen()
     data class SaveOffline(val fileId: Int, val sizeBytes: Long, val title: String) : Screen()
     data object Settings : Screen()
+    data class Series(val id: String) : Screen()
+    data class StreamEpisodes(val seriesId: String, val items: List<MediaItem>, val startIndex: Int) : Screen()
 }
 
 class MainActivity : ComponentActivity() {
@@ -50,6 +55,7 @@ class MainActivity : ComponentActivity() {
                         } else {
                             AdminChecker.check()
                             ConfigRepository.refresh()
+                            SeriesRepository.refresh()
                         }
                     }
 
@@ -61,7 +67,8 @@ class MainActivity : ComponentActivity() {
                                 onSaveOffline = { fileId, sizeBytes, title ->
                                     screen = Screen.SaveOffline(fileId, sizeBytes, title)
                                 },
-                                onOpenSettings = { screen = Screen.Settings }
+                                onOpenSettings = { screen = Screen.Settings },
+                                onOpenSeries = { id -> screen = Screen.Series(id) }
                             )
                             is Screen.Stream -> {
                                 val items = ChannelRepository.videoItems()
@@ -82,6 +89,20 @@ class MainActivity : ComponentActivity() {
                             )
                             is Screen.Settings -> SettingsScreen(
                                 onBack = { screen = Screen.ChannelList },
+                                modifier = Modifier.padding(padding)
+                            )
+                            is Screen.Series -> SeriesScreen(
+                                seriesId = s.id,
+                                onBack = { screen = Screen.ChannelList },
+                                onPlayEpisodes = { items, startIndex ->
+                                    screen = Screen.StreamEpisodes(s.id, items, startIndex)
+                                },
+                                modifier = Modifier.padding(padding)
+                            )
+                            is Screen.StreamEpisodes -> StreamingPlayerScreen(
+                                items = s.items,
+                                startIndex = s.startIndex,
+                                onBack = { screen = Screen.Series(s.seriesId) },
                                 modifier = Modifier.padding(padding)
                             )
                         }

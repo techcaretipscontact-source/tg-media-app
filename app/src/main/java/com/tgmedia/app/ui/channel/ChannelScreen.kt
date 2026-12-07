@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,12 +43,18 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tgmedia.app.config.AdminEditAction
+import com.tgmedia.app.config.AdminGroupBar
+import com.tgmedia.app.config.AdminGroupButton
 import com.tgmedia.app.config.ConfigRepository
 import com.tgmedia.app.config.MediaOverride
+import com.tgmedia.app.series.GroupSelection
+import com.tgmedia.app.series.SeriesGroup
+import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.telegram.ChannelRepository
 import com.tgmedia.app.telegram.ChannelState
 import com.tgmedia.app.telegram.MediaItem
 import com.tgmedia.app.telegram.TelegramAuth
+import com.tgmedia.app.ui.series.SeriesCard
 import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
@@ -56,9 +64,11 @@ fun ChannelScreen(
     modifier: Modifier = Modifier,
     onPlayVideo: (fileId: Int) -> Unit,
     onSaveOffline: (fileId: Int, sizeBytes: Long, title: String) -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenSeries: (seriesId: String) -> Unit
 ) {
     val state by ChannelRepository.state.collectAsState()
+    val series by SeriesRepository.series.collectAsState()
 
     LaunchedEffect(Unit) { ChannelRepository.connect() }
 
@@ -75,7 +85,12 @@ fun ChannelScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            TextButton(onClick = { ChannelRepository.connect(); ConfigRepository.refresh() }) { Text("Refresh") }
+            TextButton(onClick = {
+                ChannelRepository.connect()
+                ConfigRepository.refresh()
+                SeriesRepository.refresh()
+            }) { Text("Refresh") }
+            AdminGroupButton()
             IconButton(onClick = onOpenSettings) {
                 Icon(Icons.Filled.Settings, contentDescription = "Settings")
             }
@@ -86,19 +101,23 @@ fun ChannelScreen(
             SearchBox()
         }
 
-        when (val s = state) {
-            is ChannelState.Idle, is ChannelState.Loading -> CenterBox { CircularProgressIndicator() }
-            is ChannelState.NotFound -> CenterBox {
-                Text("Channel not found. The channel name in this build may be wrong.")
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (val s = state) {
+                is ChannelState.Idle, is ChannelState.Loading -> CenterBox { CircularProgressIndicator() }
+                is ChannelState.NotFound -> CenterBox {
+                    Text("Channel not found. The channel name in this build may be wrong.")
+                }
+                is ChannelState.NotMember -> CenterBox {
+                    Text("You must be a member of the channel to view its media. Join the channel in Telegram, then tap Refresh.")
+                }
+                is ChannelState.Failed -> CenterBox {
+                    Text(s.message, color = MaterialTheme.colorScheme.error)
+                }
+                is ChannelState.Ready -> ReadyList(s, series, onPlayVideo, onSaveOffline, onOpenSeries)
             }
-            is ChannelState.NotMember -> CenterBox {
-                Text("You must be a member of the channel to view its media. Join the channel in Telegram, then tap Refresh.")
-            }
-            is ChannelState.Failed -> CenterBox {
-                Text(s.message, color = MaterialTheme.colorScheme.error)
-            }
-            is ChannelState.Ready -> ReadyList(s, onPlayVideo, onSaveOffline)
         }
+
+        AdminGroupBar()
     }
 }
 
@@ -145,19 +164,29 @@ private fun CenterBox(content: @Composable () -> Unit) {
 @Composable
 private fun ReadyList(
     s: ChannelState.Ready,
+    series: List<SeriesGroup>,
     onPlayVideo: (fileId: Int) -> Unit,
-    onSaveOffline: (fileId: Int, sizeBytes: Long, title: String) -> Unit
+    onSaveOffline: (fileId: Int, sizeBytes: Long, title: String) -> Unit,
+    onOpenSeries: (seriesId: String) -> Unit
 ) {
     val overrides by ConfigRepository.overrides.collectAsState()
-    if (s.items.isEmpty() && s.endReached) {
-        CenterBox {
-            Text(if (s.query.isNotEmpty()) "No results for \"" + s.query + "\"" else "No photos or videos in this channel yet.")
+    val selecting by GroupSelection.active.collectAsState()
+
+    // Videos that belong to a group are hidden from the main list (they still show up in search).
+    val grouped = remember(series) { series.flatMap { it.episodeIds }.toHashSet() }
+    val visible = if (s.query.isEmpty()) s.items.filter { it.messageId !in grouped } else s.items
+    val visibleSeries = if (s.query.isEmpty() && !selecting) series else emptyList()
+
+    if (visible.isEmpty() && visibleSeries.isEmpty()) {
+        if (!s.endReached && s.error == null) {
+            LaunchedEffect(s.items.size, s.loadingMore) {
+                if (!s.loadingMore) ChannelRepository.loadMore()
+            }
         }
-        return
-    }
-    if (s.items.isEmpty()) {
         CenterBox {
-            if (s.error != null) {
+            if (s.endReached) {
+                Text(if (s.query.isNotEmpty()) "No results for \"" + s.query + "\"" else "No photos or videos in this channel yet.")
+            } else if (s.error != null) {
                 Text(s.error, color = MaterialTheme.colorScheme.error)
             } else {
                 CircularProgressIndicator()
@@ -188,9 +217,12 @@ private fun ReadyList(
                 )
             }
         }
-        itemsIndexed(s.items, key = { _, it -> it.messageId }) { index, item ->
+        items(visibleSeries, key = { "series_" + it.id }) { g ->
+            SeriesCard(g) { onOpenSeries(g.id) }
+        }
+        itemsIndexed(visible, key = { _, it -> it.messageId }) { index, item ->
             MediaRow(item, overrides[item.messageId], onPlayVideo, onSaveOffline)
-            if (index == s.items.lastIndex && !s.endReached) {
+            if (index == visible.lastIndex && !s.endReached) {
                 LaunchedEffect(s.items.size, s.query) { ChannelRepository.loadMore() }
             }
         }
@@ -221,12 +253,32 @@ private fun MediaRow(
     val isPlayableVideo = item.isVideo && item.videoFileId != 0
     val displayTitle = ov?.title?.takeIf { it.isNotBlank() } ?: item.caption
     val customThumbId = ov?.thumbnailFileId ?: 0
+    val selecting by GroupSelection.active.collectAsState()
+    val selectedIds by GroupSelection.selected.collectAsState()
+    val pickIndex = selectedIds.indexOf(item.messageId)
+
     var base = Modifier.fillMaxWidth() as Modifier
     if (isPlayableVideo) {
-        base = base.clickable { onPlayVideo(item.videoFileId) }
+        if (selecting) {
+            base = base.clickable { GroupSelection.toggle(item.messageId) }
+        } else {
+            base = base.clickable { onPlayVideo(item.videoFileId) }
+        }
     }
     Card(modifier = base) {
         Row(modifier = Modifier.padding(12.dp)) {
+            if (selecting && isPlayableVideo) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Checkbox(
+                        checked = pickIndex >= 0,
+                        onCheckedChange = { GroupSelection.toggle(item.messageId) }
+                    )
+                    if (pickIndex >= 0) {
+                        Text("#" + (pickIndex + 1), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+            }
             ThumbnailImage(
                 miniThumbnail = if (customThumbId != 0) null else item.miniThumbnail,
                 thumbnailFileId = if (customThumbId != 0) customThumbId else item.thumbnailFileId
@@ -245,8 +297,10 @@ private fun MediaRow(
                     formatDate(item.date) + size,
                     style = MaterialTheme.typography.bodySmall
                 )
-                AdminEditAction(messageId = item.messageId, currentTitle = displayTitle)
-                if (isPlayableVideo) {
+                if (!selecting) {
+                    AdminEditAction(messageId = item.messageId, currentTitle = displayTitle)
+                }
+                if (isPlayableVideo && !selecting) {
                     Spacer(Modifier.height(4.dp))
                     Row {
                         Text("Tap to play", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
