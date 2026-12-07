@@ -196,7 +196,7 @@ private fun EditDialog(messageId: Long, currentTitle: String, onDismiss: () -> U
     )
 }
 
-private fun prepareImage(context: Context, uri: Uri): String? {
+internal fun prepareImage(context: Context, uri: Uri): String? {
     return try {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options()

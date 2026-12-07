@@ -131,7 +131,7 @@ object ConfigRepository {
         }
     }
 
-    private fun sendToConfig(content: TdApi.InputMessageContent, onDone: (Boolean, String?) -> Unit) {
+    internal fun sendToConfig(content: TdApi.InputMessageContent, onDone: (Boolean, String?) -> Unit) {
         val chatId = configChatId()
         if (chatId == 0L) {
             onDone(false, NOT_SET_MESSAGE)
