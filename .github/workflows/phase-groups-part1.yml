@@ -1,0 +1,496 @@
+name: Phase Groups Part 1 (series data, series screen, channel fetch helper)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check earlier phases were run
+        run: |
+          for f in app/src/admin/java/com/tgmedia/app/config/ConfigRepository.kt \
+                   app/src/standard/java/com/tgmedia/app/config/ConfigRepository.kt \
+                   app/src/main/java/com/tgmedia/app/ui/channel/ChannelScreen.kt; do
+            if [ ! -f "$f" ]; then
+              echo "ERROR: $f missing. Run the earlier phases first."
+              exit 1
+            fi
+          done
+          grep -q "TG_CONFIG_CHANNEL_USERNAME" app/build.gradle.kts || { echo "ERROR: run Phase Public Overrides first"; exit 1; }
+
+      - name: Write series data layer, series screen and standard stubs
+        run: |
+          mkdir -p app/src/main/java/com/tgmedia/app/series app/src/main/java/com/tgmedia/app/ui/series
+          cat > app/src/main/java/com/tgmedia/app/series/SeriesRepository.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.series
+
+          import com.tgmedia.app.BuildConfig
+          import com.tgmedia.app.telegram.TelegramAuth
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import org.drinkless.tdlib.TdApi
+          import org.json.JSONObject
+
+          data class SeriesGroup(
+              val id: String,
+              val title: String,
+              val coverFileId: Int,
+              val episodeIds: List<Long>
+          )
+
+          // Admin picks videos here before creating a group.
+          object GroupSelection {
+              private val _active = MutableStateFlow(false)
+              val active: StateFlow<Boolean> = _active.asStateFlow()
+
+              private val _selected = MutableStateFlow<List<Long>>(emptyList())
+              val selected: StateFlow<List<Long>> = _selected.asStateFlow()
+
+              fun start() {
+                  _selected.value = emptyList()
+                  _active.value = true
+              }
+
+              fun cancel() {
+                  _active.value = false
+                  _selected.value = emptyList()
+              }
+
+              fun toggle(id: Long) {
+                  val cur = _selected.value
+                  _selected.value = if (cur.contains(id)) cur - id else cur + id
+              }
+          }
+
+          // Reads series (groups) from the public config channel.
+          // Text message:  {"type":"series","sid":"abc","title":"Name","eps":[1,2,3]}   (add "deleted":true to remove)
+          // Photo message: caption {"type":"cover","sid":"abc"}  (the photo is the cover)
+          object SeriesRepository {
+              private val _series = MutableStateFlow<List<SeriesGroup>>(emptyList())
+              val series: StateFlow<List<SeriesGroup>> = _series.asStateFlow()
+
+              private class Acc {
+                  var seen = false
+                  var deleted = false
+                  var title: String? = null
+                  var eps: List<Long>? = null
+                  var cover = 0
+              }
+
+              fun refresh() {
+                  val username = BuildConfig.TG_CONFIG_CHANNEL_USERNAME.trim().removePrefix("@")
+                  if (username.isEmpty()) return
+                  TelegramAuth.request(TdApi.SearchPublicChat(username)) { r ->
+                      if (r is TdApi.Chat) {
+                          collectPage(r.id, 0L, LinkedHashMap(), 0)
+                      }
+                  }
+              }
+
+              fun upsertLocal(group: SeriesGroup) {
+                  val cur = _series.value
+                  _series.value = if (cur.any { it.id == group.id }) {
+                      cur.map { if (it.id == group.id) group else it }
+                  } else {
+                      listOf(group) + cur
+                  }
+              }
+
+              fun removeLocal(id: String) {
+                  _series.value = _series.value.filter { it.id != id }
+              }
+
+              private fun finish(acc: LinkedHashMap<String, Acc>) {
+                  val result = ArrayList<SeriesGroup>()
+                  for ((sid, a) in acc) {
+                      val t = a.title
+                      val eps = a.eps
+                      if (a.seen && !a.deleted && !t.isNullOrBlank() && !eps.isNullOrEmpty()) {
+                          result.add(SeriesGroup(sid, t, a.cover, eps))
+                      }
+                  }
+                  _series.value = result
+              }
+
+              private fun collectPage(chatId: Long, fromMessageId: Long, acc: LinkedHashMap<String, Acc>, pageCount: Int) {
+                  if (pageCount >= 20) {
+                      finish(acc)
+                      return
+                  }
+                  val query = TdApi.GetChatHistory()
+                  query.chatId = chatId
+                  query.fromMessageId = fromMessageId
+                  query.offset = 0
+                  query.limit = 100
+                  query.onlyLocal = false
+
+                  TelegramAuth.request(query) { r ->
+                      if (r !is TdApi.Messages || r.messages.isNullOrEmpty()) {
+                          finish(acc)
+                          return@request
+                      }
+                      for (m in r.messages) {
+                          absorb(m, acc)
+                      }
+                      val last = r.messages.last()
+                      if (last.id == fromMessageId) {
+                          finish(acc)
+                      } else {
+                          collectPage(chatId, last.id, acc, pageCount + 1)
+                      }
+                  }
+              }
+
+              // Messages arrive newest first, so the first value seen for a field wins.
+              private fun absorb(m: TdApi.Message, acc: LinkedHashMap<String, Acc>) {
+                  val content = m.content
+                  val text: String
+                  var photoId = 0
+                  when (content) {
+                      is TdApi.MessageText -> {
+                          text = content.text?.text ?: return
+                      }
+                      is TdApi.MessagePhoto -> {
+                          text = content.caption?.text ?: return
+                          val best = content.photo?.sizes?.maxByOrNull { it.width.toLong() * it.height.toLong() }
+                          photoId = best?.photo?.id ?: 0
+                      }
+                      else -> return
+                  }
+                  try {
+                      val obj = JSONObject(text)
+                      val type = obj.optString("type", "")
+                      val sid = obj.optString("sid", "")
+                      if (sid.isEmpty()) return
+                      if (type == "series" && content is TdApi.MessageText) {
+                          val a = acc.getOrPut(sid) { Acc() }
+                          if (!a.seen) {
+                              a.seen = true
+                              a.deleted = obj.optBoolean("deleted", false)
+                          }
+                          if (a.title == null && obj.has("title")) {
+                              a.title = obj.optString("title")
+                          }
+                          if (a.eps == null && obj.has("eps")) {
+                              val arr = obj.getJSONArray("eps")
+                              val list = ArrayList<Long>()
+                              for (i in 0 until arr.length()) {
+                                  list.add(arr.getLong(i))
+                              }
+                              a.eps = list
+                          }
+                      } else if (type == "cover" && photoId != 0) {
+                          val a = acc.getOrPut(sid) { Acc() }
+                          if (a.cover == 0) {
+                              a.cover = photoId
+                          }
+                      }
+                  } catch (t: Throwable) {
+                      // not a series message, ignore
+                  }
+              }
+          }
+          KOTLIN_EOF
+
+          cat > app/src/main/java/com/tgmedia/app/ui/series/SeriesScreen.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.ui.series
+
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.PaddingValues
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.width
+          import androidx.compose.foundation.lazy.LazyColumn
+          import androidx.compose.foundation.lazy.itemsIndexed
+          import androidx.compose.material3.Card
+          import androidx.compose.material3.CircularProgressIndicator
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.collectAsState
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import com.tgmedia.app.config.AdminEditAction
+          import com.tgmedia.app.config.AdminSeriesActions
+          import com.tgmedia.app.config.ConfigRepository
+          import com.tgmedia.app.config.MediaOverride
+          import com.tgmedia.app.series.SeriesGroup
+          import com.tgmedia.app.series.SeriesRepository
+          import com.tgmedia.app.telegram.ChannelRepository
+          import com.tgmedia.app.telegram.MediaItem
+          import com.tgmedia.app.ui.channel.ThumbnailImage
+
+          @Composable
+          fun SeriesCard(series: SeriesGroup, onClick: () -> Unit) {
+              val overrides by ConfigRepository.overrides.collectAsState()
+              var first by remember(series.id) { mutableStateOf<MediaItem?>(null) }
+
+              LaunchedEffect(series.id, series.coverFileId) {
+                  if (series.coverFileId == 0) {
+                      val firstId = series.episodeIds.firstOrNull()
+                      if (firstId != null) {
+                          ChannelRepository.fetchByIds(listOf(firstId)) { list -> first = list.firstOrNull() }
+                      }
+                  }
+              }
+
+              val firstItem = first
+              val firstOverrideThumb = if (firstItem != null) (overrides[firstItem.messageId]?.thumbnailFileId ?: 0) else 0
+              val coverId = when {
+                  series.coverFileId != 0 -> series.coverFileId
+                  firstOverrideThumb != 0 -> firstOverrideThumb
+                  else -> firstItem?.thumbnailFileId ?: 0
+              }
+              val mini = if (series.coverFileId != 0 || firstOverrideThumb != 0) null else firstItem?.miniThumbnail
+
+              Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+                  Row(modifier = Modifier.padding(12.dp)) {
+                      ThumbnailImage(miniThumbnail = mini, thumbnailFileId = coverId)
+                      Spacer(Modifier.width(12.dp))
+                      Column(modifier = Modifier.weight(1f)) {
+                          Text(
+                              "SERIES | " + series.episodeIds.size + " episodes",
+                              style = MaterialTheme.typography.labelLarge,
+                              color = MaterialTheme.colorScheme.primary
+                          )
+                          Spacer(Modifier.height(4.dp))
+                          Text(series.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          fun SeriesScreen(
+              seriesId: String,
+              onBack: () -> Unit,
+              onPlayEpisodes: (items: List<MediaItem>, startIndex: Int) -> Unit,
+              modifier: Modifier = Modifier
+          ) {
+              val allSeries by SeriesRepository.series.collectAsState()
+              val overrides by ConfigRepository.overrides.collectAsState()
+              val series = allSeries.firstOrNull { it.id == seriesId }
+
+              var episodes by remember(series?.episodeIds) { mutableStateOf<List<MediaItem>?>(null) }
+
+              LaunchedEffect(series?.episodeIds) {
+                  val ids = series?.episodeIds
+                  if (ids != null) {
+                      ChannelRepository.fetchByIds(ids) { list -> episodes = list }
+                  }
+              }
+
+              Column(modifier = modifier.fillMaxSize()) {
+                  Row(
+                      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                      verticalAlignment = Alignment.CenterVertically
+                  ) {
+                      TextButton(onClick = onBack) { Text("Back") }
+                      Text(
+                          text = series?.title ?: "Group",
+                          style = MaterialTheme.typography.titleLarge,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                          modifier = Modifier.weight(1f)
+                      )
+                  }
+
+                  if (series == null) {
+                      Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                          Text("This group no longer exists.")
+                      }
+                  } else {
+                      val list = episodes
+                      LazyColumn(
+                          modifier = Modifier.fillMaxSize(),
+                          contentPadding = PaddingValues(16.dp),
+                          verticalArrangement = Arrangement.spacedBy(8.dp)
+                      ) {
+                          item {
+                              Row(
+                                  modifier = Modifier.fillMaxWidth(),
+                                  verticalAlignment = Alignment.CenterVertically
+                              ) {
+                                  Text(
+                                      series.episodeIds.size.toString() + " episodes",
+                                      style = MaterialTheme.typography.bodyMedium,
+                                      modifier = Modifier.weight(1f)
+                                  )
+                                  AdminSeriesActions(series = series, onDeleted = onBack)
+                              }
+                          }
+                          if (list == null) {
+                              item {
+                                  Box(modifier = Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                                      CircularProgressIndicator()
+                                  }
+                              }
+                          } else if (list.isEmpty()) {
+                              item {
+                                  Text("Could not load the episodes. Go back, tap Refresh and open the group again.")
+                              }
+                          } else {
+                              itemsIndexed(list, key = { _, ep -> ep.messageId }) { index, item ->
+                                  EpisodeRow(index, item, overrides[item.messageId]) {
+                                      val playable = list.filter { it.isVideo && it.videoFileId != 0 }
+                                      val pos = playable.indexOfFirst { it.messageId == item.messageId }
+                                      if (pos >= 0) {
+                                          onPlayEpisodes(playable, pos)
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun EpisodeRow(index: Int, item: MediaItem, ov: MediaOverride?, onClick: () -> Unit) {
+              val title = ov?.title?.takeIf { it.isNotBlank() } ?: item.caption
+              val customThumb = ov?.thumbnailFileId ?: 0
+              Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+                  Row(modifier = Modifier.padding(12.dp)) {
+                      ThumbnailImage(
+                          miniThumbnail = if (customThumb != 0) null else item.miniThumbnail,
+                          thumbnailFileId = if (customThumb != 0) customThumb else item.thumbnailFileId
+                      )
+                      Spacer(Modifier.width(12.dp))
+                      Column(modifier = Modifier.weight(1f)) {
+                          Text(
+                              "EP " + (index + 1) + " | " + formatDuration(item.durationSec),
+                              style = MaterialTheme.typography.labelLarge,
+                              color = MaterialTheme.colorScheme.primary
+                          )
+                          Spacer(Modifier.height(4.dp))
+                          Text(
+                              title.ifBlank { "Episode " + (index + 1) },
+                              maxLines = 2,
+                              overflow = TextOverflow.Ellipsis
+                          )
+                          AdminEditAction(messageId = item.messageId, currentTitle = title)
+                      }
+                  }
+              }
+          }
+
+          private fun formatDuration(sec: Int): String {
+              val m = sec / 60
+              val s = sec % 60
+              return String.format("%d:%02d", m, s)
+          }
+          KOTLIN_EOF
+
+          cat > app/src/standard/java/com/tgmedia/app/config/AdminGroupActions.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.config
+
+          import androidx.compose.runtime.Composable
+          import com.tgmedia.app.series.SeriesGroup
+
+          // Standard build: no group-editing UI.
+
+          @Composable
+          fun AdminGroupButton() {
+          }
+
+          @Composable
+          fun AdminGroupBar() {
+          }
+
+          @Composable
+          fun AdminSeriesActions(series: SeriesGroup, onDeleted: () -> Unit) {
+          }
+          KOTLIN_EOF
+
+      - name: Patch ChannelRepository (safe to run again)
+        run: |
+          cat > /tmp/patch_channelrepo.py <<'PY_EOF'
+          import sys
+
+          PATH = "app/src/main/java/com/tgmedia/app/telegram/ChannelRepository.kt"
+
+          with open(PATH, "r", encoding="utf-8") as f:
+              src = f.read()
+
+          if "fun fetchByIds" in src:
+              print("ChannelRepository already patched, nothing to do")
+              sys.exit(0)
+
+          OLD = "    private fun toItem(m: TdApi.Message): MediaItem? {\n"
+          NEW = r'''    /** Loads specific messages of the media channel by id and returns them in the same order as ids. */
+              fun fetchByIds(ids: List<Long>, onDone: (List<MediaItem>) -> Unit) {
+                  val cid = chatId
+                  if (cid == 0L || ids.isEmpty()) {
+                      onDone(emptyList())
+                      return
+                  }
+                  val byId = HashMap<Long, MediaItem>()
+                  fetchChunk(cid, ids.chunked(100), 0, byId) {
+                      onDone(ids.mapNotNull { byId[it] })
+                  }
+              }
+
+              private fun fetchChunk(cid: Long, chunks: List<List<Long>>, index: Int, byId: HashMap<Long, MediaItem>, done: () -> Unit) {
+                  if (index >= chunks.size) {
+                      done()
+                      return
+                  }
+                  TelegramAuth.request(TdApi.GetMessages(cid, chunks[index].toLongArray())) { r ->
+                      if (r is TdApi.Messages) {
+                          for (m in r.messages) {
+                              if (m != null) {
+                                  val item = toItem(m)
+                                  if (item != null) {
+                                      byId[item.messageId] = item
+                                  }
+                              }
+                          }
+                      }
+                      fetchChunk(cid, chunks, index + 1, byId, done)
+                  }
+              }
+
+          '''
+
+          if src.count(OLD) != 1:
+              print("ERROR: expected exactly 1 match for toItem in ChannelRepository but found " + str(src.count(OLD)))
+              sys.exit(1)
+
+          src = src.replace(OLD, NEW + OLD)
+          with open(PATH, "w", encoding="utf-8") as f:
+              f.write(src)
+          print("patched " + PATH)
+          PY_EOF
+          python3 /tmp/patch_channelrepo.py
+          grep -q "fun fetchByIds" app/src/main/java/com/tgmedia/app/telegram/ChannelRepository.kt || { echo "ERROR: ChannelRepository not patched"; exit 1; }
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Groups part 1: series data layer, series screen, fetchByIds"
+          git push
