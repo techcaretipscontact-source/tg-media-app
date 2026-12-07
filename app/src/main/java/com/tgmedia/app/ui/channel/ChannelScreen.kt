@@ -70,7 +70,9 @@ fun ChannelScreen(
     val state by ChannelRepository.state.collectAsState()
     val series by SeriesRepository.series.collectAsState()
 
-    LaunchedEffect(Unit) { ChannelRepository.connect() }
+    LaunchedEffect(Unit) {
+        if (ChannelRepository.state.value !is ChannelState.Ready) ChannelRepository.connect()
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -123,13 +125,14 @@ fun ChannelScreen(
 
 @Composable
 private fun SearchBox() {
-    var text by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf((ChannelRepository.state.value as? ChannelState.Ready)?.query ?: "") }
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(text) {
         delay(500)
-        ChannelRepository.search(text)
+        val activeQuery = (ChannelRepository.state.value as? ChannelState.Ready)?.query ?: ""
+        if (text != activeQuery) ChannelRepository.search(text)
     }
 
     OutlinedTextField(
