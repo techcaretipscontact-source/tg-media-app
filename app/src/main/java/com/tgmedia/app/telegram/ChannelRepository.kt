@@ -211,6 +211,39 @@ object ChannelRepository {
         }
     }
 
+    /** Loads specific messages of the media channel by id and returns them in the same order as ids. */
+    fun fetchByIds(ids: List<Long>, onDone: (List<MediaItem>) -> Unit) {
+        val cid = chatId
+        if (cid == 0L || ids.isEmpty()) {
+            onDone(emptyList())
+            return
+        }
+        val byId = HashMap<Long, MediaItem>()
+        fetchChunk(cid, ids.chunked(100), 0, byId) {
+            onDone(ids.mapNotNull { byId[it] })
+        }
+    }
+
+    private fun fetchChunk(cid: Long, chunks: List<List<Long>>, index: Int, byId: HashMap<Long, MediaItem>, done: () -> Unit) {
+        if (index >= chunks.size) {
+            done()
+            return
+        }
+        TelegramAuth.request(TdApi.GetMessages(cid, chunks[index].toLongArray())) { r ->
+            if (r is TdApi.Messages) {
+                for (m in r.messages) {
+                    if (m != null) {
+                        val item = toItem(m)
+                        if (item != null) {
+                            byId[item.messageId] = item
+                        }
+                    }
+                }
+            }
+            fetchChunk(cid, chunks, index + 1, byId, done)
+        }
+    }
+
     private fun toItem(m: TdApi.Message): MediaItem? {
         val c = m.content
         return when (c) {
