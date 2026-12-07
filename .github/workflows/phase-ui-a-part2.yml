@@ -1,0 +1,831 @@
+name: Phase UI-A Part 2 (tab bar, Me, Appearance, Downloads screens)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check part 1 was run
+        run: |
+          for f in app/src/main/java/com/tgmedia/app/ui/theme/ThemeSettings.kt \
+                   app/src/main/java/com/tgmedia/app/ui/components/GlassSurface.kt \
+                   app/src/main/java/com/tgmedia/app/ui/components/Controls.kt; do
+            if [ ! -f "$f" ]; then
+              echo "ERROR: $f missing. Run Phase UI-A Part 1 first."
+              exit 1
+            fi
+          done
+
+      - name: Write tab bar and screens
+        run: |
+          mkdir -p app/src/main/java/com/tgmedia/app/ui/me app/src/main/java/com/tgmedia/app/ui/downloads
+          cat > app/src/main/java/com/tgmedia/app/ui/components/TabBar.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.ui.components
+
+          import androidx.compose.animation.animateColorAsState
+          import androidx.compose.animation.core.Animatable
+          import androidx.compose.animation.core.CubicBezierEasing
+          import androidx.compose.animation.core.Spring
+          import androidx.compose.animation.core.animateFloatAsState
+          import androidx.compose.animation.core.keyframes
+          import androidx.compose.animation.core.spring
+          import androidx.compose.animation.core.tween
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.gestures.awaitEachGesture
+          import androidx.compose.foundation.gestures.awaitFirstDown
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.BoxWithConstraints
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.offset
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.Download
+          import androidx.compose.material.icons.filled.Home
+          import androidx.compose.material.icons.filled.Person
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.rememberUpdatedState
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.draw.drawBehind
+          import androidx.compose.ui.draw.shadow
+          import androidx.compose.ui.geometry.CornerRadius
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.drawscope.Stroke
+          import androidx.compose.ui.graphics.graphicsLayer
+          import androidx.compose.ui.graphics.vector.ImageVector
+          import androidx.compose.ui.input.pointer.pointerInput
+          import androidx.compose.ui.platform.LocalDensity
+          import androidx.compose.ui.semantics.Role
+          import androidx.compose.ui.semantics.contentDescription
+          import androidx.compose.ui.semantics.onClick
+          import androidx.compose.ui.semantics.role
+          import androidx.compose.ui.semantics.selected
+          import androidx.compose.ui.semantics.semantics
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.IntOffset
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import com.tgmedia.app.ui.theme.AppLook
+          import com.tgmedia.app.ui.theme.LocalAppLook
+          import kotlin.math.abs
+          import kotlin.math.roundToInt
+          import kotlinx.coroutines.launch
+
+          enum class MainTab(val label: String, val icon: ImageVector) {
+              Home("Home", Icons.Filled.Home),
+              Download("Download", Icons.Filled.Download),
+              Me("Me", Icons.Filled.Person)
+          }
+
+          private val BUTTON_W = 78.dp
+          private val BUTTON_H = 50.dp
+          private val BAR_H = 66.dp
+          private val TAB_EASE = CubicBezierEasing(0.45f, 0f, 0.25f, 1f)
+
+          /**
+           * Floating bottom bar with three tabs. The highlight pill wobbles like jelly when it moves,
+           * and dragging a finger across the bar switches tabs while it is held.
+           */
+          @Composable
+          fun TabBar(selected: MainTab, onSelect: (MainTab) -> Unit, modifier: Modifier = Modifier) {
+              val look = LocalAppLook.current
+              val density = LocalDensity.current
+              val reduceMotion = rememberReduceMotion()
+              val currentOnSelect by rememberUpdatedState(onSelect)
+              val tabs = remember { MainTab.values().toList() }
+              var held by remember { mutableStateOf(false) }
+
+              val heldAmount by animateFloatAsState(
+                  targetValue = if (held) 1f else 0f,
+                  animationSpec = spring(dampingRatio = look.damping, stiffness = Spring.StiffnessMedium),
+                  label = "tabHeld"
+              )
+
+              BoxWithConstraints(modifier = modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+                  val barWidthPx = with(density) { maxWidth.toPx() }
+                  val buttonPx = with(density) { BUTTON_W.toPx() }
+                  val gapPx = (barWidthPx - 3f * buttonPx) / 4f
+                  val pillTopPx = with(density) { ((BAR_H - BUTTON_H) / 2).roundToPx() }
+
+                  val pillX = remember { Animatable(0f) }
+                  val pillScaleX = remember { Animatable(1f) }
+                  val pillScaleY = remember { Animatable(1f) }
+                  var firstLayout by remember { mutableStateOf(true) }
+
+                  LaunchedEffect(selected, barWidthPx) {
+                      val index = selected.ordinal
+                      val target = gapPx * (index + 1) + buttonPx * index
+                      if (firstLayout || reduceMotion) {
+                          pillX.snapTo(target)
+                          firstLayout = false
+                      } else {
+                          val w = look.wobble
+                          launch { pillX.animateTo(target, tween(270, easing = TAB_EASE)) }
+                          launch {
+                              pillScaleX.animateTo(
+                                  1f,
+                                  keyframes {
+                                      durationMillis = 900
+                                      (1f + 0.2f * w) at 270 using TAB_EASE
+                                      (1f - 0.1f * w) at 450 using TAB_EASE
+                                      (1f + 0.05f * w) at 650 using TAB_EASE
+                                  }
+                              )
+                          }
+                          launch {
+                              pillScaleY.animateTo(
+                                  1f,
+                                  keyframes {
+                                      durationMillis = 900
+                                      (1f - 0.16f * w) at 270 using TAB_EASE
+                                      (1f + 0.12f * w) at 450 using TAB_EASE
+                                      (1f - 0.03f * w) at 650 using TAB_EASE
+                                  }
+                              )
+                          }
+                      }
+                  }
+
+                  Box(
+                      modifier = Modifier
+                          .fillMaxWidth()
+                          .height(BAR_H)
+                          .graphicsLayer {
+                              scaleX = 1f + 0.025f * heldAmount
+                              scaleY = 1f + 0.05f * heldAmount
+                          }
+                          .glassSurface(look.radius + 6.dp)
+                          .pointerInput(barWidthPx) {
+                              awaitEachGesture {
+                                  val down = awaitFirstDown(requireUnconsumed = false)
+                                  held = true
+
+                                  fun pick(x: Float) {
+                                      var best = 0
+                                      var bestDistance = Float.MAX_VALUE
+                                      for (i in 0..2) {
+                                          val center = gapPx * (i + 1) + buttonPx * i + buttonPx / 2f
+                                          val distance = abs(x - center)
+                                          if (distance < bestDistance) {
+                                              bestDistance = distance
+                                              best = i
+                                          }
+                                      }
+                                      currentOnSelect(tabs[best])
+                                  }
+
+                                  pick(down.position.x)
+                                  var pressed = true
+                                  while (pressed) {
+                                      val event = awaitPointerEvent()
+                                      val change = event.changes.firstOrNull()
+                                      if (change == null) {
+                                          pressed = false
+                                      } else {
+                                          pressed = change.pressed
+                                          if (pressed) {
+                                              pick(change.position.x)
+                                          }
+                                      }
+                                  }
+                                  held = false
+                              }
+                          }
+                  ) {
+                      Box(
+                          modifier = Modifier
+                              .offset { IntOffset(pillX.value.roundToInt(), pillTopPx) }
+                              .size(BUTTON_W, BUTTON_H)
+                              .graphicsLayer {
+                                  scaleX = pillScaleX.value
+                                  scaleY = pillScaleY.value
+                              }
+                              .pillStyle(look, heldAmount)
+                      )
+                      Row(
+                          modifier = Modifier.fillMaxSize(),
+                          horizontalArrangement = Arrangement.SpaceEvenly,
+                          verticalAlignment = Alignment.CenterVertically
+                      ) {
+                          tabs.forEach { tab ->
+                              TabButton(
+                                  tab = tab,
+                                  isSelected = tab == selected,
+                                  look = look,
+                                  onTap = { currentOnSelect(tab) }
+                              )
+                          }
+                      }
+                  }
+              }
+          }
+
+          @Composable
+          private fun TabButton(tab: MainTab, isSelected: Boolean, look: AppLook, onTap: () -> Unit) {
+              val color by animateColorAsState(
+                  targetValue = if (isSelected) {
+                      if (look.solid) look.onAccent else look.text
+                  } else {
+                      look.text.copy(alpha = 0.55f)
+                  },
+                  label = "tabColor"
+              )
+              Column(
+                  modifier = Modifier
+                      .size(BUTTON_W, BUTTON_H)
+                      .semantics {
+                          role = Role.Tab
+                          selected = isSelected
+                          contentDescription = tab.label
+                          onClick {
+                              onTap()
+                              true
+                          }
+                      },
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.Center
+              ) {
+                  Icon(tab.icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+                  Text(
+                      text = tab.label,
+                      color = color,
+                      fontSize = 11.sp,
+                      fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                  )
+              }
+          }
+
+          private fun Modifier.pillStyle(look: AppLook, held: Float): Modifier {
+              val radius = (look.radius - 2.dp).coerceAtLeast(8.dp)
+              val shape = RoundedCornerShape(radius)
+              return if (look.solid) {
+                  this.clip(shape).background(look.accent)
+              } else {
+                  this
+                      .shadow(
+                          elevation = (8f + 6f * held).dp,
+                          shape = shape,
+                          clip = false,
+                          ambientColor = look.accent.copy(alpha = 0.6f),
+                          spotColor = look.accent
+                      )
+                      .clip(shape)
+                      .drawBehind {
+                          val rpx = radius.toPx()
+                          val cr = CornerRadius(rpx, rpx)
+                          val topAlpha = 0.52f - 0.18f * held
+                          val bottomAlpha = 0.26f - 0.14f * held
+                          val domeAlpha = 0.35f + 0.15f * held
+                          val borderAlpha = 0.35f + 0.25f * held
+                          drawRoundRect(
+                              brush = Brush.verticalGradient(
+                                  listOf(look.accent.copy(alpha = topAlpha), look.accent.copy(alpha = bottomAlpha))
+                              ),
+                              cornerRadius = cr
+                          )
+                          drawRoundRect(
+                              brush = Brush.verticalGradient(
+                                  colors = listOf(Color.White.copy(alpha = domeAlpha), Color.Transparent),
+                                  startY = 0f,
+                                  endY = size.height * 0.48f
+                              ),
+                              cornerRadius = cr
+                          )
+                          drawRoundRect(
+                              color = Color.White.copy(alpha = borderAlpha),
+                              cornerRadius = cr,
+                              style = Stroke(width = 1.dp.toPx())
+                          )
+                      }
+              }
+          }
+          KOTLIN_EOF
+
+          cat > app/src/main/java/com/tgmedia/app/ui/me/MeScreen.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.ui.me
+
+          import androidx.compose.animation.AnimatedVisibility
+          import androidx.compose.animation.core.CubicBezierEasing
+          import androidx.compose.animation.core.Spring
+          import androidx.compose.animation.core.animateFloatAsState
+          import androidx.compose.animation.core.spring
+          import androidx.compose.animation.core.tween
+          import androidx.compose.animation.expandVertically
+          import androidx.compose.animation.fadeIn
+          import androidx.compose.animation.fadeOut
+          import androidx.compose.animation.shrinkVertically
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.layout.width
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+          import androidx.compose.material.icons.filled.Settings
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.collectAsState
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.graphicsLayer
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import com.tgmedia.app.telegram.TelegramAuth
+          import com.tgmedia.app.ui.components.BounceSlider
+          import com.tgmedia.app.ui.components.GlassCard
+          import com.tgmedia.app.ui.components.GlassIconButton
+          import com.tgmedia.app.ui.components.RadioOption
+          import com.tgmedia.app.ui.components.SegmentedControl
+          import com.tgmedia.app.ui.components.SettingCard
+          import com.tgmedia.app.ui.components.SwitchRow
+          import com.tgmedia.app.ui.components.plainClickable
+          import com.tgmedia.app.ui.theme.BOUNCE_NAMES
+          import com.tgmedia.app.ui.theme.CornerStyle
+          import com.tgmedia.app.ui.theme.GlassStyle
+          import com.tgmedia.app.ui.theme.LocalAppLook
+          import com.tgmedia.app.ui.theme.SurfaceMode
+          import com.tgmedia.app.ui.theme.Texture
+          import com.tgmedia.app.ui.theme.ThemeStore
+          import org.drinkless.tdlib.TdApi
+
+          @Composable
+          fun MeScreen(onOpenAppearance: () -> Unit, modifier: Modifier = Modifier) {
+              val look = LocalAppLook.current
+              val settings by ThemeStore.settings.collectAsState()
+              var more by remember { mutableStateOf(false) }
+              var userName by remember { mutableStateOf<String?>(null) }
+
+              LaunchedEffect(Unit) {
+                  TelegramAuth.request(TdApi.GetMe()) { r ->
+                      if (r is TdApi.User) {
+                          userName = (r.firstName + " " + r.lastName).trim()
+                      }
+                  }
+              }
+
+              val chevron by animateFloatAsState(
+                  targetValue = if (more) 90f else 0f,
+                  animationSpec = spring(dampingRatio = look.damping, stiffness = Spring.StiffnessMedium),
+                  label = "chevron"
+              )
+              val glassOnly = settings.surface == SurfaceMode.Glass
+
+              Column(
+                  modifier = modifier
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(horizontal = 16.dp)
+              ) {
+                  Row(
+                      modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                      horizontalArrangement = Arrangement.End
+                  ) {
+                      GlassIconButton(onClick = onOpenAppearance) {
+                          Icon(Icons.Filled.Settings, contentDescription = "Appearance", tint = look.text)
+                      }
+                  }
+                  Spacer(Modifier.height(12.dp))
+
+                  GlassCard(modifier = Modifier.fillMaxWidth()) {
+                      Row(
+                          modifier = Modifier.padding(16.dp),
+                          verticalAlignment = Alignment.CenterVertically
+                      ) {
+                          val initial = (userName?.firstOrNull() ?: 'A').uppercaseChar().toString()
+                          Box(
+                              modifier = Modifier
+                                  .size(56.dp)
+                                  .clip(CircleShape)
+                                  .background(
+                                      Brush.linearGradient(listOf(look.accent, look.accent.copy(alpha = 0.6f)))
+                                  ),
+                              contentAlignment = Alignment.Center
+                          ) {
+                              Text(initial, color = look.onAccent, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                          }
+                          Spacer(Modifier.width(14.dp))
+                          Column(modifier = Modifier.weight(1f)) {
+                              Text(
+                                  text = userName?.ifBlank { "Account" } ?: "Account",
+                                  color = look.text,
+                                  fontSize = 17.sp,
+                                  fontWeight = FontWeight.Bold,
+                                  maxLines = 1,
+                                  overflow = TextOverflow.Ellipsis
+                              )
+                              Text("Signed in", color = look.textSecondary, fontSize = 12.sp)
+                          }
+                          Spacer(Modifier.width(10.dp))
+                          Box(
+                              modifier = Modifier
+                                  .height(40.dp)
+                                  .clip(CircleShape)
+                                  .background(look.text.copy(alpha = 0.12f))
+                                  .plainClickable { TelegramAuth.logout() }
+                                  .padding(horizontal = 16.dp),
+                              contentAlignment = Alignment.Center
+                          ) {
+                              Text("Log out", color = look.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                          }
+                      }
+                  }
+
+                  Row(
+                      modifier = Modifier
+                          .fillMaxWidth()
+                          .plainClickable { more = !more }
+                          .padding(vertical = 16.dp),
+                      verticalAlignment = Alignment.CenterVertically
+                  ) {
+                      Text("More settings", color = look.textSecondary, fontSize = 13.sp)
+                      Icon(
+                          Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                          contentDescription = null,
+                          tint = look.textSecondary,
+                          modifier = Modifier.graphicsLayer { rotationZ = chevron }
+                      )
+                  }
+
+                  AnimatedVisibility(
+                      visible = more,
+                      enter = expandVertically(tween(500, easing = CubicBezierEasing(0.3f, 0.9f, 0.3f, 1f))) + fadeIn(tween(500)),
+                      exit = shrinkVertically(tween(400)) + fadeOut(tween(300))
+                  ) {
+                      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                          SettingCard(enabled = glassOnly) {
+                              Column {
+                                  Text("Glass style", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                  Spacer(Modifier.height(10.dp))
+                                  SegmentedControl(
+                                      options = listOf("iOS", "OriginOS", "HyperOS"),
+                                      selectedIndex = settings.glassStyle.ordinal,
+                                      enabled = glassOnly,
+                                      onSelect = { i -> ThemeStore.update { it.copy(glassStyle = GlassStyle.values()[i]) } }
+                                  )
+                              }
+                          }
+                          SettingCard(enabled = glassOnly) {
+                              Column {
+                                  Text("Texture", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                  val names = listOf("Realistic", "Natural", "Soft")
+                                  Texture.values().forEachIndexed { i, t ->
+                                      RadioOption(
+                                          label = names[i],
+                                          selected = settings.texture == t,
+                                          enabled = glassOnly,
+                                          onClick = { ThemeStore.update { it.copy(texture = t) } }
+                                      )
+                                  }
+                              }
+                          }
+                          SettingCard {
+                              Column {
+                                  Text("Corner radius", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                  Spacer(Modifier.height(10.dp))
+                                  SegmentedControl(
+                                      options = listOf("Sharp", "Medium", "Round"),
+                                      selectedIndex = settings.corner.ordinal,
+                                      onSelect = { i -> ThemeStore.update { it.copy(corner = CornerStyle.values()[i]) } }
+                                  )
+                              }
+                          }
+                          SettingCard(enabled = glassOnly) {
+                              SwitchRow(
+                                  title = "Glow on touch",
+                                  subtitle = "Soft light follows your finger on glass.",
+                                  checked = settings.glow,
+                                  enabled = glassOnly,
+                                  onChange = { v -> ThemeStore.update { it.copy(glow = v) } }
+                              )
+                          }
+                          SettingCard(enabled = glassOnly) {
+                              SwitchRow(
+                                  title = "Liquid glass",
+                                  subtitle = "Thicker glass edges and a jelly release.",
+                                  checked = settings.liquid,
+                                  enabled = glassOnly,
+                                  onChange = { v -> ThemeStore.update { it.copy(liquid = v) } }
+                              )
+                          }
+                          SettingCard(enabled = glassOnly) {
+                              SwitchRow(
+                                  title = "Lite mode (no blur)",
+                                  subtitle = "Saves battery by simplifying glass.",
+                                  checked = settings.lite,
+                                  enabled = glassOnly,
+                                  onChange = { v -> ThemeStore.update { it.copy(lite = v) } }
+                              )
+                          }
+                          SettingCard {
+                              SwitchRow(
+                                  title = "Bounce",
+                                  subtitle = "Springy press and wobble animations.",
+                                  checked = settings.bounce,
+                                  onChange = { v -> ThemeStore.update { it.copy(bounce = v) } }
+                              )
+                          }
+                          AnimatedVisibility(
+                              visible = settings.bounce,
+                              enter = expandVertically(tween(300)) + fadeIn(tween(300)),
+                              exit = shrinkVertically(tween(250)) + fadeOut(tween(200))
+                          ) {
+                              SettingCard {
+                                  Column {
+                                      Row(verticalAlignment = Alignment.CenterVertically) {
+                                          Text(
+                                              "Bounce control",
+                                              color = look.text,
+                                              fontSize = 15.sp,
+                                              fontWeight = FontWeight.Medium,
+                                              modifier = Modifier.weight(1f)
+                                          )
+                                          Text(
+                                              BOUNCE_NAMES[settings.bounceLevel.coerceIn(0, 5)],
+                                              color = look.accent,
+                                              fontSize = 13.sp,
+                                              fontWeight = FontWeight.Bold
+                                          )
+                                      }
+                                      Spacer(Modifier.height(6.dp))
+                                      BounceSlider(
+                                          level = settings.bounceLevel,
+                                          onChange = { v -> ThemeStore.update { it.copy(bounceLevel = v) } }
+                                      )
+                                      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                          Text("Very Low", color = look.textSecondary, fontSize = 11.sp)
+                                          Text("Max", color = look.textSecondary, fontSize = 11.sp)
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                  }
+                  Spacer(Modifier.height(24.dp))
+              }
+          }
+          KOTLIN_EOF
+
+          cat > app/src/main/java/com/tgmedia/app/ui/me/AppearanceScreen.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.ui.me
+
+          import androidx.compose.foundation.layout.Arrangement
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.AlertDialog
+          import androidx.compose.material3.Slider
+          import androidx.compose.material3.Text
+          import androidx.compose.material3.TextButton
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.collectAsState
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.toArgb
+          import androidx.compose.foundation.background
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import com.tgmedia.app.ui.components.ColorDot
+          import com.tgmedia.app.ui.components.RainbowDot
+          import com.tgmedia.app.ui.components.ScreenTopBar
+          import com.tgmedia.app.ui.components.SegmentedControl
+          import com.tgmedia.app.ui.components.SettingCard
+          import com.tgmedia.app.ui.theme.ACCENT_CHOICES
+          import com.tgmedia.app.ui.theme.LocalAppLook
+          import com.tgmedia.app.ui.theme.SurfaceMode
+          import com.tgmedia.app.ui.theme.ThemeMode
+          import com.tgmedia.app.ui.theme.ThemeStore
+
+          @Composable
+          fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
+              val look = LocalAppLook.current
+              val settings by ThemeStore.settings.collectAsState()
+              var showPicker by remember { mutableStateOf(false) }
+              val isCustomAccent = !ACCENT_CHOICES.contains(settings.accent)
+
+              Column(
+                  modifier = modifier
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(horizontal = 16.dp)
+              ) {
+                  Spacer(Modifier.height(8.dp))
+                  ScreenTopBar(title = "Appearance", onBack = onBack)
+                  Spacer(Modifier.height(14.dp))
+
+                  Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                      SettingCard {
+                          Column {
+                              Text("Mode", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                              Spacer(Modifier.height(10.dp))
+                              SegmentedControl(
+                                  options = listOf("Light", "Dark", "AMOLED"),
+                                  selectedIndex = settings.mode.ordinal,
+                                  onSelect = { i -> ThemeStore.update { it.copy(mode = ThemeMode.values()[i]) } }
+                              )
+                          }
+                      }
+                      SettingCard {
+                          Column {
+                              Text("Accent color", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                              Spacer(Modifier.height(10.dp))
+                              Row(
+                                  modifier = Modifier.fillMaxWidth(),
+                                  horizontalArrangement = Arrangement.SpaceBetween
+                              ) {
+                                  ACCENT_CHOICES.forEach { argb ->
+                                      ColorDot(
+                                          color = Color(argb),
+                                          selected = settings.accent == argb,
+                                          onClick = { ThemeStore.update { it.copy(accent = argb) } }
+                                      )
+                                  }
+                                  RainbowDot(selected = isCustomAccent, onClick = { showPicker = true })
+                              }
+                          }
+                      }
+                      SettingCard {
+                          Column {
+                              Text("Surface", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                              Spacer(Modifier.height(10.dp))
+                              SegmentedControl(
+                                  options = listOf("Glass", "Solid"),
+                                  selectedIndex = settings.surface.ordinal,
+                                  onSelect = { i -> ThemeStore.update { it.copy(surface = SurfaceMode.values()[i]) } }
+                              )
+                          }
+                      }
+                  }
+                  Spacer(Modifier.height(24.dp))
+              }
+
+              if (showPicker) {
+                  CustomColorDialog(
+                      initial = Color(settings.accent),
+                      onDismiss = { showPicker = false },
+                      onPick = { picked ->
+                          ThemeStore.update { it.copy(accent = picked.toArgb()) }
+                          showPicker = false
+                      }
+                  )
+              }
+          }
+
+          @Composable
+          private fun CustomColorDialog(initial: Color, onDismiss: () -> Unit, onPick: (Color) -> Unit) {
+              val hsv = FloatArray(3)
+              android.graphics.Color.colorToHSV(initial.toArgb(), hsv)
+              var hue by remember { mutableStateOf(hsv[0]) }
+              var sat by remember { mutableStateOf(hsv[1]) }
+              var value by remember { mutableStateOf(hsv[2]) }
+              val preview = Color.hsv(hue, sat, value)
+
+              AlertDialog(
+                  onDismissRequest = onDismiss,
+                  title = { Text("Custom color") },
+                  text = {
+                      Column {
+                          Box(
+                              modifier = Modifier
+                                  .size(48.dp)
+                                  .clip(CircleShape)
+                                  .background(preview)
+                          )
+                          Spacer(Modifier.height(12.dp))
+                          Text("Hue", fontSize = 12.sp)
+                          Slider(value = hue, onValueChange = { hue = it }, valueRange = 0f..360f)
+                          Text("Saturation", fontSize = 12.sp)
+                          Slider(value = sat, onValueChange = { sat = it }, valueRange = 0f..1f)
+                          Text("Brightness", fontSize = 12.sp)
+                          Slider(value = value, onValueChange = { value = it }, valueRange = 0.2f..1f)
+                      }
+                  },
+                  confirmButton = {
+                      TextButton(onClick = { onPick(preview) }) { Text("Apply") }
+                  },
+                  dismissButton = {
+                      TextButton(onClick = onDismiss) { Text("Cancel") }
+                  }
+              )
+          }
+          KOTLIN_EOF
+
+          cat > app/src/main/java/com/tgmedia/app/ui/downloads/DownloadsScreen.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.ui.downloads
+
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import com.tgmedia.app.ui.components.GlassCard
+          import com.tgmedia.app.ui.components.ScreenTopBar
+          import com.tgmedia.app.ui.theme.LocalAppLook
+
+          @Composable
+          fun DownloadsScreen(modifier: Modifier = Modifier) {
+              val look = LocalAppLook.current
+              Column(
+                  modifier = modifier
+                      .fillMaxSize()
+                      .padding(horizontal = 16.dp)
+              ) {
+                  Spacer(Modifier.height(8.dp))
+                  ScreenTopBar(title = "Downloads", onBack = null)
+                  Spacer(Modifier.height(14.dp))
+                  GlassCard(modifier = Modifier.fillMaxWidth()) {
+                      Column(modifier = Modifier.padding(16.dp)) {
+                          Text("Nothing here yet", color = look.text, fontSize = 16.sp)
+                          Spacer(Modifier.height(4.dp))
+                          Text(
+                              "Downloaded videos will appear here. You can still use Save offline on any video.",
+                              color = look.textSecondary,
+                              fontSize = 13.sp
+                          )
+                      }
+                  }
+              }
+          }
+          KOTLIN_EOF
+
+      - name: Verify files
+        run: |
+          for f in app/src/main/java/com/tgmedia/app/ui/components/TabBar.kt \
+                   app/src/main/java/com/tgmedia/app/ui/me/MeScreen.kt \
+                   app/src/main/java/com/tgmedia/app/ui/me/AppearanceScreen.kt \
+                   app/src/main/java/com/tgmedia/app/ui/downloads/DownloadsScreen.kt; do
+            if [ ! -s "$f" ]; then echo "ERROR: $f is empty or missing"; exit 1; fi
+          done
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "UI phase A part 2: tab bar, Me, Appearance, Downloads"
+          git push
