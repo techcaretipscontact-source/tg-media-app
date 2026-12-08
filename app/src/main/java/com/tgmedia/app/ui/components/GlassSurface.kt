@@ -27,7 +27,12 @@ import com.tgmedia.app.ui.theme.LocalAppLook
  * so text and icons inside can never pick up stray boxes.
  */
 @Composable
-fun Modifier.glassSurface(cornerRadius: Dp, elevated: Boolean = true): Modifier {
+fun Modifier.glassSurface(cornerRadius: Dp, elevated: Boolean = true): Modifier =
+    glassSurfaceGlow(cornerRadius, elevated, null)
+
+/** Same surface, and it also paints the finger glow while glowKey owns it. */
+@Composable
+fun Modifier.glassSurfaceGlow(cornerRadius: Dp, elevated: Boolean = true, glowKey: Any?): Modifier {
     val look = LocalAppLook.current
     return this.drawBehind {
         val radiusPx = cornerRadius.toPx()
@@ -38,7 +43,7 @@ fun Modifier.glassSurface(cornerRadius: Dp, elevated: Boolean = true): Modifier 
         if (look.solid) {
             drawSolid(look, radiusPx)
         } else {
-            drawGlass(look, radiusPx)
+            drawGlass(look, radiusPx, glowKey)
         }
     }
 }
@@ -50,7 +55,7 @@ fun GlassCard(
     content: @Composable () -> Unit
 ) {
     val look = LocalAppLook.current
-    Box(modifier = modifier.glassSurface(look.radius + radiusOffset)) {
+    Box(modifier = modifier.glassPressable(look.radius + radiusOffset, TouchKind.Card)) {
         content()
     }
 }
@@ -97,7 +102,7 @@ private fun DrawScope.drawSolid(look: AppLook, radiusPx: Float) {
     insetStroke(SolidColor(look.text.copy(alpha = 0.08f)), 1.dp.toPx(), radiusPx)
 }
 
-private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float) {
+private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float, glowKey: Any?) {
     val cr = CornerRadius(radiusPx, radiusPx)
     val edgeBase = if (look.isLight) Color.Black else Color.White
     // Gradients fade to a transparent version of the same color, never to black.
@@ -126,6 +131,29 @@ private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float) {
         ),
         cornerRadius = cr
     )
+
+    // finger glow: one soft white light that follows the touch, only inside this surface
+    if (glowKey != null && look.settings.glow && GlowState.owner === glowKey) {
+        val a = GlowState.alpha.value
+        if (a > 0.01f) {
+            val clipShape = Path().apply {
+                addRoundRect(RoundRect(0f, 0f, size.width, size.height, cr))
+            }
+            val center = Offset(GlowState.x, GlowState.y)
+            val glowRadius = 130.dp.toPx()
+            clipPath(clipShape) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.34f * a), Color.White.copy(alpha = 0f)),
+                        center = center,
+                        radius = glowRadius
+                    ),
+                    radius = glowRadius,
+                    center = center
+                )
+            }
+        }
+    }
 
     // thin edge
     insetStroke(SolidColor(edgeBase.copy(alpha = look.glassEdge)), 1.dp.toPx(), radiusPx)
