@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tgmedia.app.config.AdminEditAction
+import com.tgmedia.app.ui.components.pressable
 import com.tgmedia.app.config.AdminGroupBar
 import com.tgmedia.app.config.AdminGroupButton
 import com.tgmedia.app.config.ConfigRepository
@@ -263,9 +264,9 @@ private fun MediaRow(
     var base = Modifier.fillMaxWidth() as Modifier
     if (isPlayableVideo) {
         if (selecting) {
-            base = base.clickable { GroupSelection.toggle(item.messageId) }
+            base = base.pressable { GroupSelection.toggle(item.messageId) }
         } else {
-            base = base.clickable { onPlayVideo(item.videoFileId) }
+            base = base.pressable { onPlayVideo(item.videoFileId) }
         }
     }
     Card(modifier = base) {

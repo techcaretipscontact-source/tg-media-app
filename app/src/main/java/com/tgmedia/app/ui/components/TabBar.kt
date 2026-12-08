@@ -34,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,6 +89,9 @@ fun TabBar(selected: MainTab, onSelect: (MainTab) -> Unit, modifier: Modifier = 
     val currentOnSelect by rememberUpdatedState(onSelect)
     val tabs = remember { MainTab.values().toList() }
     var held by remember { mutableStateOf(false) }
+    val glowKey = remember { Any() }
+    val glowScope = rememberCoroutineScope()
+    val glowOn = look.settings.glow && !look.solid && !reduceMotion
 
     val heldAmount by animateFloatAsState(
         targetValue = if (held) 1f else 0f,
@@ -148,11 +152,14 @@ fun TabBar(selected: MainTab, onSelect: (MainTab) -> Unit, modifier: Modifier = 
                     scaleX = 1f + 0.025f * heldAmount
                     scaleY = 1f + 0.05f * heldAmount
                 }
-                .glassSurface(look.radius + 6.dp)
+                .glassSurfaceGlow(look.radius + 6.dp, true, glowKey)
                 .pointerInput(barWidthPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         held = true
+                        if (glowOn) {
+                            glowScope.launch { GlowState.show(glowKey, down.position.x, down.position.y) }
+                        }
 
                         fun pick(x: Float) {
                             var best = 0
@@ -179,10 +186,14 @@ fun TabBar(selected: MainTab, onSelect: (MainTab) -> Unit, modifier: Modifier = 
                                 pressed = change.pressed
                                 if (pressed) {
                                     pick(change.position.x)
+                                    GlowState.move(glowKey, change.position.x, change.position.y)
                                 }
                             }
                         }
                         held = false
+                        if (glowOn) {
+                            glowScope.launch { GlowState.release(glowKey) }
+                        }
                     }
                 }
         ) {

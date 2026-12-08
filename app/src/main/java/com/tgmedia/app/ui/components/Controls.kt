@@ -57,12 +57,7 @@ import kotlin.math.roundToInt
 /** Clickable without the default grey ripple. */
 @Composable
 fun Modifier.plainClickable(enabled: Boolean = true, onClick: () -> Unit): Modifier =
-    this.clickable(
-        interactionSource = remember { MutableInteractionSource() },
-        indication = null,
-        enabled = enabled,
-        onClick = onClick
-    )
+    this.pressable(enabled = enabled, onClick = onClick)
 
 /** True when the system animation scale is turned off. */
 @Composable
@@ -83,8 +78,8 @@ fun GlassIconButton(
     Box(
         modifier = modifier
             .size(size)
-            .glassSurface(size / 2)
-            .plainClickable(onClick = onClick),
+            .plainClickable(onClick = onClick)
+            .glassSurface(size / 2),
         contentAlignment = Alignment.Center
     ) {
         content()
@@ -97,7 +92,7 @@ fun ScreenTopBar(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modi
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .glassSurface(look.radius + 4.dp)
+            .glassPressable(look.radius + 4.dp, TouchKind.TopBar)
             .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -140,7 +135,7 @@ fun SettingCard(
         modifier = modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.4f)
-            .glassSurface(look.radius)
+            .glassPressable(look.radius, TouchKind.Card, enabled = enabled)
             .padding(14.dp)
     ) {
         content()
@@ -172,9 +167,9 @@ fun SegmentedControl(
                 modifier = Modifier
                     .weight(1f)
                     .height(40.dp)
+                    .plainClickable(enabled = enabled) { onSelect(index) }
                     .clip(inner)
-                    .background(if (selected) look.accent else Color.Transparent)
-                    .plainClickable(enabled = enabled) { onSelect(index) },
+                    .background(if (selected) look.accent else Color.Transparent),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -302,6 +297,7 @@ fun BounceSlider(level: Int, onChange: (Int) -> Unit, modifier: Modifier = Modif
                 .pointerInput(widthPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
+                        TouchArbiter.claim(down.id, down.uptimeMillis)
                         currentOnChange(stepFor(down.position.x, knobPx, usable))
                         var pressed = true
                         while (pressed) {

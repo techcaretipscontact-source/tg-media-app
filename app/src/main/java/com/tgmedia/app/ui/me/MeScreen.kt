@@ -135,9 +135,9 @@ fun MeScreen(onOpenAppearance: () -> Unit, modifier: Modifier = Modifier) {
                 Box(
                     modifier = Modifier
                         .height(40.dp)
+                        .plainClickable { TelegramAuth.logout() }
                         .clip(CircleShape)
                         .background(look.text.copy(alpha = 0.12f))
-                        .plainClickable { TelegramAuth.logout() }
                         .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
