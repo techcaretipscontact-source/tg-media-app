@@ -1,0 +1,360 @@
+name: Phase UI-A Fix (remove stray white boxes, softer glass, build)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+      TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+      TG_ADMIN_USER_ID: ${{ secrets.TG_ADMIN_USER_ID }}
+      TG_CONFIG_CHANNEL_ID: ${{ secrets.TG_CONFIG_CHANNEL_ID }}
+      TG_CONFIG_CHANNEL_USERNAME: ${{ secrets.TG_CONFIG_CHANNEL_USERNAME }}
+    steps:
+      - name: Check secrets
+        run: |
+          if [ -z "$TG_CONFIG_CHANNEL_USERNAME" ]; then
+            echo "ERROR: secret TG_CONFIG_CHANNEL_USERNAME is missing"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Check Phase UI-A was run
+        run: |
+          for f in app/src/main/java/com/tgmedia/app/ui/components/GlassSurface.kt \
+                   app/src/main/java/com/tgmedia/app/ui/components/TabBar.kt \
+                   app/src/main/java/com/tgmedia/app/ui/components/Controls.kt; do
+            if [ ! -f "$f" ]; then
+              echo "ERROR: $f missing. Run Phase UI-A parts 1 to 3 first."
+              exit 1
+            fi
+          done
+
+      - name: Ensure stable debug keystore
+        run: |
+          mkdir -p keystore
+          if [ ! -f keystore/debug.keystore ]; then
+            keytool -genkeypair -v -keystore keystore/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=TG Media Debug, OU=Dev, O=TG Media, L=Unknown, S=Unknown, C=US"
+          fi
+          grep -qxF '!keystore/debug.keystore' .gitignore || echo '!keystore/debug.keystore' >> .gitignore
+
+      - name: Write GlassSurface
+        run: |
+          cat > app/src/main/java/com/tgmedia/app/ui/components/GlassSurface.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.ui.components
+
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.drawBehind
+          import androidx.compose.ui.geometry.CornerRadius
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.geometry.RoundRect
+          import androidx.compose.ui.geometry.Size
+          import androidx.compose.ui.graphics.Brush
+          import androidx.compose.ui.graphics.ClipOp
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.graphics.Path
+          import androidx.compose.ui.graphics.SolidColor
+          import androidx.compose.ui.graphics.drawscope.DrawScope
+          import androidx.compose.ui.graphics.drawscope.Stroke
+          import androidx.compose.ui.graphics.drawscope.clipPath
+          import androidx.compose.ui.unit.Dp
+          import androidx.compose.ui.unit.dp
+          import com.tgmedia.app.ui.theme.AppLook
+          import com.tgmedia.app.ui.theme.LocalAppLook
+
+          /**
+           * Glass or solid card surface, depending on the Surface setting.
+           * Everything is painted in one draw pass: no elevation shadows and no clip layers,
+           * so text and icons inside can never pick up stray boxes.
+           */
+          @Composable
+          fun Modifier.glassSurface(cornerRadius: Dp, elevated: Boolean = true): Modifier {
+              val look = LocalAppLook.current
+              return this.drawBehind {
+                  val radiusPx = cornerRadius.toPx()
+                  if (elevated) {
+                      val shadowColor = Color.Black.copy(alpha = if (look.isLight) 0.14f else 0.40f)
+                      drawOutsideShadow(radiusPx, if (look.solid) 3.dp.toPx() else 8.dp.toPx(), shadowColor)
+                  }
+                  if (look.solid) {
+                      drawSolid(look, radiusPx)
+                  } else {
+                      drawGlass(look, radiusPx)
+                  }
+              }
+          }
+
+          @Composable
+          fun GlassCard(
+              modifier: Modifier = Modifier,
+              radiusOffset: Dp = 0.dp,
+              content: @Composable () -> Unit
+          ) {
+              val look = LocalAppLook.current
+              Box(modifier = modifier.glassSurface(look.radius + radiusOffset)) {
+                  content()
+              }
+          }
+
+          /** Soft shadow drawn only outside the shape, so it never shows through translucent glass. */
+          internal fun DrawScope.drawOutsideShadow(
+              radiusPx: Float,
+              blurPx: Float,
+              color: Color,
+              offsetYPx: Float = blurPx * 0.35f
+          ) {
+              if (color.alpha <= 0f || blurPx <= 0f) return
+              val hole = Path().apply {
+                  addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radiusPx, radiusPx)))
+              }
+              clipPath(hole, clipOp = ClipOp.Difference) {
+                  val steps = 8
+                  for (i in steps downTo 1) {
+                      val grow = blurPx * (i / steps.toFloat())
+                      drawRoundRect(
+                          color = color.copy(alpha = color.alpha / 4f),
+                          topLeft = Offset(-grow, -grow + offsetYPx),
+                          size = Size(size.width + grow * 2f, size.height + grow * 2f),
+                          cornerRadius = CornerRadius(radiusPx + grow, radiusPx + grow)
+                      )
+                  }
+              }
+          }
+
+          private fun DrawScope.insetStroke(brush: Brush, widthPx: Float, radiusPx: Float) {
+              val half = widthPx / 2f
+              val r = (radiusPx - half).coerceAtLeast(0f)
+              drawRoundRect(
+                  brush = brush,
+                  topLeft = Offset(half, half),
+                  size = Size(size.width - widthPx, size.height - widthPx),
+                  cornerRadius = CornerRadius(r, r),
+                  style = Stroke(width = widthPx)
+              )
+          }
+
+          private fun DrawScope.drawSolid(look: AppLook, radiusPx: Float) {
+              drawRoundRect(color = look.solidCard, cornerRadius = CornerRadius(radiusPx, radiusPx))
+              insetStroke(SolidColor(look.text.copy(alpha = 0.08f)), 1.dp.toPx(), radiusPx)
+          }
+
+          private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float) {
+              val cr = CornerRadius(radiusPx, radiusPx)
+              val edgeBase = if (look.isLight) Color.Black else Color.White
+              // Gradients fade to a transparent version of the same color, never to black.
+              val clear = Color.White.copy(alpha = 0f)
+
+              // body
+              if (look.settings.lite) {
+                  val top = (look.glassAlpha + 0.08f).coerceAtMost(1f)
+                  val bottom = (look.glassAlpha + 0.02f).coerceAtMost(1f)
+                  drawRoundRect(
+                      brush = Brush.verticalGradient(
+                          listOf(Color.White.copy(alpha = top), Color.White.copy(alpha = bottom))
+                      ),
+                      cornerRadius = cr
+                  )
+              } else {
+                  drawRoundRect(color = Color.White.copy(alpha = look.glassAlpha), cornerRadius = cr)
+              }
+
+              // soft light over the top 40 percent
+              drawRoundRect(
+                  brush = Brush.verticalGradient(
+                      colors = listOf(Color.White.copy(alpha = 0.2f), clear),
+                      startY = 0f,
+                      endY = size.height * 0.4f
+                  ),
+                  cornerRadius = cr
+              )
+
+              // thin edge
+              insetStroke(SolidColor(edgeBase.copy(alpha = look.glassEdge)), 1.dp.toPx(), radiusPx)
+
+              // highlight on the upper edge
+              insetStroke(
+                  Brush.verticalGradient(
+                      colors = listOf(Color.White.copy(alpha = 0.55f), clear),
+                      startY = 0f,
+                      endY = size.height * 0.2f
+                  ),
+                  1.dp.toPx(),
+                  radiusPx
+              )
+
+              // gradient ring (OriginOS)
+              if (look.ringStrength > 0f) {
+                  val rs = look.ringStrength
+                  insetStroke(
+                      Brush.linearGradient(
+                          colors = listOf(
+                              Color.White.copy(alpha = 0.8f * rs),
+                              Color.White.copy(alpha = 0.1f * rs),
+                              Color.White.copy(alpha = 0.5f * rs)
+                          ),
+                          start = Offset.Zero,
+                          end = Offset(size.width, size.height)
+                      ),
+                      1.5.dp.toPx(),
+                      radiusPx
+                  )
+              }
+
+              // thick, rounded liquid edge
+              if (look.settings.liquid) {
+                  val darkAlpha = if (look.isLight) 0.10f else 0.25f
+                  insetStroke(
+                      Brush.linearGradient(
+                          colors = listOf(
+                              Color.White.copy(alpha = 0.35f),
+                              clear,
+                              Color.Black.copy(alpha = darkAlpha)
+                          ),
+                          start = Offset.Zero,
+                          end = Offset(size.width, size.height)
+                      ),
+                      2.dp.toPx(),
+                      radiusPx
+                  )
+              }
+          }
+          KOTLIN_EOF
+
+      - name: Patch TabBar and Controls (safe to run again)
+        run: |
+          cat > /tmp/patch_fix.py <<'PY_EOF'
+          import sys
+
+          BASE = "app/src/main/java/com/tgmedia/app/ui/components/"
+
+          # ---------- TabBar: draw the pill without elevation shadow or clip layers ----------
+          TAB = BASE + "TabBar.kt"
+          with open(TAB, "r", encoding="utf-8") as f:
+              tab = f.read()
+
+          if "drawOutsideShadow(rpx" in tab:
+              print("TabBar already patched")
+          else:
+              start = tab.find("private fun Modifier.pillStyle")
+              if start < 0:
+                  print("ERROR: pillStyle not found in TabBar.kt")
+                  sys.exit(1)
+              new_fn = r'''private fun Modifier.pillStyle(look: AppLook, held: Float): Modifier {
+              val radius = (look.radius - 2.dp).coerceAtLeast(8.dp)
+              return this.drawBehind {
+                  val rpx = radius.toPx()
+                  val cr = CornerRadius(rpx, rpx)
+                  if (look.solid) {
+                      drawRoundRect(color = look.accent, cornerRadius = cr)
+                  } else {
+                      drawOutsideShadow(rpx, (10f + 6f * held).dp.toPx(), look.accent.copy(alpha = 0.55f))
+                      val clear = Color.White.copy(alpha = 0f)
+                      val topAlpha = 0.52f - 0.18f * held
+                      val bottomAlpha = 0.26f - 0.14f * held
+                      val domeAlpha = 0.35f + 0.15f * held
+                      val borderAlpha = 0.35f + 0.25f * held
+                      drawRoundRect(
+                          brush = Brush.verticalGradient(
+                              listOf(look.accent.copy(alpha = topAlpha), look.accent.copy(alpha = bottomAlpha))
+                          ),
+                          cornerRadius = cr
+                      )
+                      drawRoundRect(
+                          brush = Brush.verticalGradient(
+                              colors = listOf(Color.White.copy(alpha = domeAlpha), clear),
+                              startY = 0f,
+                              endY = size.height * 0.48f
+                          ),
+                          cornerRadius = cr
+                      )
+                      drawRoundRect(
+                          color = Color.White.copy(alpha = borderAlpha),
+                          cornerRadius = cr,
+                          style = Stroke(width = 1.dp.toPx())
+                      )
+                  }
+              }
+          }
+          '''
+              with open(TAB, "w", encoding="utf-8") as f:
+                  f.write(tab[:start] + new_fn)
+              print("patched " + TAB)
+
+          # ---------- Controls: slider knob without elevation shadow ----------
+          CTL = BASE + "Controls.kt"
+          with open(CTL, "r", encoding="utf-8") as f:
+              ctl = f.read()
+
+          if "drawCircle(Color.Black" in ctl:
+              print("Controls already patched")
+          else:
+              old_shadow = ".shadow(3.dp, CircleShape)"
+              old_import = "import androidx.compose.ui.draw.clip\n"
+              if ctl.count(old_shadow) != 1 or ctl.count(old_import) != 1:
+                  print("ERROR: expected exactly one slider shadow and one clip import in Controls.kt")
+                  sys.exit(1)
+              new_shadow = ".drawBehind { drawCircle(Color.Black.copy(alpha = 0.25f), radius = size.minDimension / 2f + 1.dp.toPx(), center = center.copy(y = center.y + 1.5.dp.toPx())) }"
+              ctl = ctl.replace(old_shadow, new_shadow)
+              ctl = ctl.replace(old_import, old_import + "import androidx.compose.ui.draw.drawBehind\n")
+              with open(CTL, "w", encoding="utf-8") as f:
+                  f.write(ctl)
+              print("patched " + CTL)
+          PY_EOF
+          python3 /tmp/patch_fix.py
+          grep -q "drawOutsideShadow" app/src/main/java/com/tgmedia/app/ui/components/GlassSurface.kt || { echo "ERROR: GlassSurface not written"; exit 1; }
+          grep -q "drawOutsideShadow(rpx" app/src/main/java/com/tgmedia/app/ui/components/TabBar.kt || { echo "ERROR: TabBar not patched"; exit 1; }
+          grep -q "drawCircle(Color.Black" app/src/main/java/com/tgmedia/app/ui/components/Controls.kt || { echo "ERROR: Controls not patched"; exit 1; }
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "UI fix: draw glass without elevation shadows or clip layers"
+          git push
+
+      - name: Add TDLib (Java + arm64 native library)
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d tdx
+          mkdir -p app/src/main/java/org/drinkless/tdlib app/src/main/jniLibs/arm64-v8a
+          cp tdx/tdlib/java/org/drinkless/tdlib/*.java app/src/main/java/org/drinkless/tdlib/
+          cp tdx/tdlib/libs/arm64-v8a/libtdjni.so app/src/main/jniLibs/arm64-v8a/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build both flavor debug APKs
+        run: gradle assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-standard-apk
+          path: app/build/outputs/apk/standard/debug/*.apk
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-admin-apk
+          path: app/build/outputs/apk/admin/debug/*.apk
+          retention-days: 14
