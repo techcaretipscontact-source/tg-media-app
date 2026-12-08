@@ -1,0 +1,134 @@
+name: Phase UI-A Fix 2 (softer shadows, no glow around pill, build)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+      TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+      TG_ADMIN_USER_ID: ${{ secrets.TG_ADMIN_USER_ID }}
+      TG_CONFIG_CHANNEL_ID: ${{ secrets.TG_CONFIG_CHANNEL_ID }}
+      TG_CONFIG_CHANNEL_USERNAME: ${{ secrets.TG_CONFIG_CHANNEL_USERNAME }}
+    steps:
+      - name: Check secrets
+        run: |
+          if [ -z "$TG_CONFIG_CHANNEL_USERNAME" ]; then
+            echo "ERROR: secret TG_CONFIG_CHANNEL_USERNAME is missing"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Check earlier UI fix was run
+        run: |
+          grep -q "drawOutsideShadow" app/src/main/java/com/tgmedia/app/ui/components/GlassSurface.kt || { echo "ERROR: run Phase UI-A Fix first"; exit 1; }
+
+      - name: Ensure stable debug keystore
+        run: |
+          mkdir -p keystore
+          if [ ! -f keystore/debug.keystore ]; then
+            keytool -genkeypair -v -keystore keystore/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=TG Media Debug, OU=Dev, O=TG Media, L=Unknown, S=Unknown, C=US"
+          fi
+          grep -qxF '!keystore/debug.keystore' .gitignore || echo '!keystore/debug.keystore' >> .gitignore
+
+      - name: Patch GlassSurface and TabBar (safe to run again)
+        run: |
+          cat > /tmp/patch_soft.py <<'PY_EOF'
+          import re
+          import sys
+
+          BASE = "app/src/main/java/com/tgmedia/app/ui/components/"
+
+          # ---------- GlassSurface: much softer, mostly downward shadow ----------
+          GLASS = BASE + "GlassSurface.kt"
+          with open(GLASS, "r", encoding="utf-8") as f:
+              glass = f.read()
+
+          if "blurPx * 0.7f" in glass:
+              print("GlassSurface already patched")
+          else:
+              pairs = [
+                  ("offsetYPx: Float = blurPx * 0.35f", "offsetYPx: Float = blurPx * 0.7f"),
+                  ("if (look.isLight) 0.14f else 0.40f", "if (look.isLight) 0.10f else 0.30f"),
+                  ("if (look.solid) 3.dp.toPx() else 8.dp.toPx()", "if (look.solid) 3.dp.toPx() else 6.dp.toPx()"),
+              ]
+              for old, new in pairs:
+                  if glass.count(old) != 1:
+                      print("ERROR: expected exactly 1 match in GlassSurface.kt but found " + str(glass.count(old)) + " for: " + old)
+                      sys.exit(1)
+                  glass = glass.replace(old, new)
+              with open(GLASS, "w", encoding="utf-8") as f:
+                  f.write(glass)
+              print("patched " + GLASS)
+
+          # ---------- TabBar: no coloured glow around the highlight pill ----------
+          TAB = BASE + "TabBar.kt"
+          with open(TAB, "r", encoding="utf-8") as f:
+              tab = f.read()
+
+          if "drawOutsideShadow(rpx" not in tab:
+              print("TabBar already patched")
+          else:
+              new_tab, count = re.subn(r"^[ \t]*drawOutsideShadow\(rpx.*\n", "", tab, flags=re.M)
+              if count != 1:
+                  print("ERROR: expected exactly 1 pill glow line in TabBar.kt but found " + str(count))
+                  sys.exit(1)
+              with open(TAB, "w", encoding="utf-8") as f:
+                  f.write(new_tab)
+              print("patched " + TAB)
+          PY_EOF
+          python3 /tmp/patch_soft.py
+          grep -q "blurPx \* 0.7f" app/src/main/java/com/tgmedia/app/ui/components/GlassSurface.kt || { echo "ERROR: GlassSurface not patched"; exit 1; }
+          if grep -q "drawOutsideShadow(rpx" app/src/main/java/com/tgmedia/app/ui/components/TabBar.kt; then echo "ERROR: TabBar still has pill glow"; exit 1; fi
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "UI fix 2: softer shadows, no glow around tab pill"
+          git push
+
+      - name: Add TDLib (Java + arm64 native library)
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d tdx
+          mkdir -p app/src/main/java/org/drinkless/tdlib app/src/main/jniLibs/arm64-v8a
+          cp tdx/tdlib/java/org/drinkless/tdlib/*.java app/src/main/java/org/drinkless/tdlib/
+          cp tdx/tdlib/libs/arm64-v8a/libtdjni.so app/src/main/jniLibs/arm64-v8a/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build both flavor debug APKs
+        run: gradle assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-standard-apk
+          path: app/build/outputs/apk/standard/debug/*.apk
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-admin-apk
+          path: app/build/outputs/apk/admin/debug/*.apk
+          retention-days: 14
