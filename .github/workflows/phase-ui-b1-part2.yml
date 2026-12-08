@@ -1,0 +1,222 @@
+name: Phase UI-B1 Part 2 (use press, jelly and glow everywhere, build)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+      TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+      TG_ADMIN_USER_ID: ${{ secrets.TG_ADMIN_USER_ID }}
+      TG_CONFIG_CHANNEL_ID: ${{ secrets.TG_CONFIG_CHANNEL_ID }}
+      TG_CONFIG_CHANNEL_USERNAME: ${{ secrets.TG_CONFIG_CHANNEL_USERNAME }}
+    steps:
+      - name: Check secrets
+        run: |
+          if [ -z "$TG_CONFIG_CHANNEL_USERNAME" ]; then
+            echo "ERROR: secret TG_CONFIG_CHANNEL_USERNAME is missing"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Check part 1 was run
+        run: |
+          grep -q "object GlowState" app/src/main/java/com/tgmedia/app/ui/components/TouchFeel.kt || { echo "ERROR: run Phase UI-B1 Part 1 first"; exit 1; }
+
+      - name: Ensure stable debug keystore
+        run: |
+          mkdir -p keystore
+          if [ ! -f keystore/debug.keystore ]; then
+            keytool -genkeypair -v -keystore keystore/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=TG Media Debug, OU=Dev, O=TG Media, L=Unknown, S=Unknown, C=US"
+          fi
+          grep -qxF '!keystore/debug.keystore' .gitignore || echo '!keystore/debug.keystore' >> .gitignore
+
+      - name: Patch screens and components (safe to run again)
+        run: |
+          cat > /tmp/patch_b1.py <<'PY_EOF'
+          import sys
+
+          BASE = "app/src/main/java/com/tgmedia/app/"
+
+          def patch(path, marker, pairs):
+              with open(path, "r", encoding="utf-8") as f:
+                  src = f.read()
+              if marker in src:
+                  print("already patched: " + path)
+                  return
+              for old, new, expected in pairs:
+                  n = src.count(old)
+                  if n != expected:
+                      print("ERROR: expected " + str(expected) + " match(es) in " + path + " but found " + str(n) + " for:\n" + old)
+                      sys.exit(1)
+                  src = src.replace(old, new)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(src)
+              print("patched " + path)
+
+          # ---------- Controls: every pressable thing, glass cards and the slider ----------
+          patch(BASE + "ui/components/Controls.kt", "this.pressable(enabled = enabled", [
+              ("""fun Modifier.plainClickable(enabled: Boolean = true, onClick: () -> Unit): Modifier =
+              this.clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                  enabled = enabled,
+                  onClick = onClick
+              )
+          """,
+               """fun Modifier.plainClickable(enabled: Boolean = true, onClick: () -> Unit): Modifier =
+              this.pressable(enabled = enabled, onClick = onClick)
+          """, 1),
+              ("""            .size(size)
+                      .glassSurface(size / 2)
+                      .plainClickable(onClick = onClick),
+          """,
+               """            .size(size)
+                      .plainClickable(onClick = onClick)
+                      .glassSurface(size / 2),
+          """, 1),
+              ("""            .alpha(if (enabled) 1f else 0.4f)
+                      .glassSurface(look.radius)
+                      .padding(14.dp)
+          """,
+               """            .alpha(if (enabled) 1f else 0.4f)
+                      .glassPressable(look.radius, TouchKind.Card, enabled = enabled)
+                      .padding(14.dp)
+          """, 1),
+              ("            .glassSurface(look.radius + 4.dp)\n",
+               "            .glassPressable(look.radius + 4.dp, TouchKind.TopBar)\n", 1),
+              ("""                    .height(40.dp)
+                              .clip(inner)
+                              .background(if (selected) look.accent else Color.Transparent)
+                              .plainClickable(enabled = enabled) { onSelect(index) },
+          """,
+               """                    .height(40.dp)
+                              .plainClickable(enabled = enabled) { onSelect(index) }
+                              .clip(inner)
+                              .background(if (selected) look.accent else Color.Transparent),
+          """, 1),
+              ("""                        val down = awaitFirstDown()
+                                  currentOnChange(stepFor(down.position.x, knobPx, usable))
+          """,
+               """                        val down = awaitFirstDown()
+                                  TouchArbiter.claim(down.id, down.uptimeMillis)
+                                  currentOnChange(stepFor(down.position.x, knobPx, usable))
+          """, 1),
+          ])
+
+          # ---------- Me screen: the Log out pill shrinks as a whole ----------
+          patch(BASE + "ui/me/MeScreen.kt", "                        .plainClickable { TelegramAuth.logout() }\n                        .clip(CircleShape)", [
+              ("""                        .height(40.dp)
+                                  .clip(CircleShape)
+                                  .background(look.text.copy(alpha = 0.12f))
+                                  .plainClickable { TelegramAuth.logout() }
+                                  .padding(horizontal = 16.dp),
+          """,
+               """                        .height(40.dp)
+                                  .plainClickable { TelegramAuth.logout() }
+                                  .clip(CircleShape)
+                                  .background(look.text.copy(alpha = 0.12f))
+                                  .padding(horizontal = 16.dp),
+          """, 1),
+          ])
+
+          # ---------- Tab bar: finger glow ----------
+          patch(BASE + "ui/components/TabBar.kt", "GlowState.show(glowKey", [
+              ("import androidx.compose.runtime.rememberUpdatedState\n",
+               "import androidx.compose.runtime.rememberCoroutineScope\nimport androidx.compose.runtime.rememberUpdatedState\n", 1),
+              ("    var held by remember { mutableStateOf(false) }\n",
+               "    var held by remember { mutableStateOf(false) }\n"
+               "    val glowKey = remember { Any() }\n"
+               "    val glowScope = rememberCoroutineScope()\n"
+               "    val glowOn = look.settings.glow && !look.solid && !reduceMotion\n", 1),
+              ("                .glassSurface(look.radius + 6.dp)\n",
+               "                .glassSurfaceGlow(look.radius + 6.dp, true, glowKey)\n", 1),
+              ("                        held = true\n",
+               "                        held = true\n"
+               "                        if (glowOn) {\n"
+               "                            glowScope.launch { GlowState.show(glowKey, down.position.x, down.position.y) }\n"
+               "                        }\n", 1),
+              ("                                    pick(change.position.x)\n",
+               "                                    pick(change.position.x)\n"
+               "                                    GlowState.move(glowKey, change.position.x, change.position.y)\n", 1),
+              ("                        held = false\n",
+               "                        held = false\n"
+               "                        if (glowOn) {\n"
+               "                            glowScope.launch { GlowState.release(glowKey) }\n"
+               "                        }\n", 1),
+          ])
+
+          # ---------- Home list rows and group pages: press feel on the existing cards ----------
+          patch(BASE + "ui/channel/ChannelScreen.kt", "import com.tgmedia.app.ui.components.pressable", [
+              ("import com.tgmedia.app.config.AdminEditAction\n",
+               "import com.tgmedia.app.config.AdminEditAction\nimport com.tgmedia.app.ui.components.pressable\n", 1),
+              ("            base = base.clickable { GroupSelection.toggle(item.messageId) }\n",
+               "            base = base.pressable { GroupSelection.toggle(item.messageId) }\n", 1),
+              ("            base = base.clickable { onPlayVideo(item.videoFileId) }\n",
+               "            base = base.pressable { onPlayVideo(item.videoFileId) }\n", 1),
+          ])
+
+          patch(BASE + "ui/series/SeriesScreen.kt", "import com.tgmedia.app.ui.components.pressable", [
+              ("import com.tgmedia.app.config.AdminEditAction\n",
+               "import com.tgmedia.app.config.AdminEditAction\nimport com.tgmedia.app.ui.components.pressable\n", 1),
+              ("Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {",
+               "Card(modifier = Modifier.fillMaxWidth().pressable(onClick = onClick)) {", 2),
+          ])
+          PY_EOF
+          python3 /tmp/patch_b1.py
+          grep -q "this.pressable(enabled = enabled" app/src/main/java/com/tgmedia/app/ui/components/Controls.kt || { echo "ERROR: Controls not patched"; exit 1; }
+          grep -q "GlowState.show(glowKey" app/src/main/java/com/tgmedia/app/ui/components/TabBar.kt || { echo "ERROR: TabBar not patched"; exit 1; }
+          grep -q "ui.components.pressable" app/src/main/java/com/tgmedia/app/ui/channel/ChannelScreen.kt || { echo "ERROR: ChannelScreen not patched"; exit 1; }
+          grep -q "ui.components.pressable" app/src/main/java/com/tgmedia/app/ui/series/SeriesScreen.kt || { echo "ERROR: SeriesScreen not patched"; exit 1; }
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "UI B1 part 2: press, jelly and glow on touchable surfaces"
+          git push
+
+      - name: Add TDLib (Java + arm64 native library)
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d tdx
+          mkdir -p app/src/main/java/org/drinkless/tdlib app/src/main/jniLibs/arm64-v8a
+          cp tdx/tdlib/java/org/drinkless/tdlib/*.java app/src/main/java/org/drinkless/tdlib/
+          cp tdx/tdlib/libs/arm64-v8a/libtdjni.so app/src/main/jniLibs/arm64-v8a/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build both flavor debug APKs
+        run: gradle assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-standard-apk
+          path: app/build/outputs/apk/standard/debug/*.apk
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-admin-apk
+          path: app/build/outputs/apk/admin/debug/*.apk
+          retention-days: 14
