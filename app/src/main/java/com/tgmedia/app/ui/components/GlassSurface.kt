@@ -32,8 +32,8 @@ fun Modifier.glassSurface(cornerRadius: Dp, elevated: Boolean = true): Modifier 
     return this.drawBehind {
         val radiusPx = cornerRadius.toPx()
         if (elevated) {
-            val shadowColor = Color.Black.copy(alpha = if (look.isLight) 0.14f else 0.40f)
-            drawOutsideShadow(radiusPx, if (look.solid) 3.dp.toPx() else 8.dp.toPx(), shadowColor)
+            val shadowColor = Color.Black.copy(alpha = if (look.isLight) 0.10f else 0.30f)
+            drawOutsideShadow(radiusPx, if (look.solid) 3.dp.toPx() else 6.dp.toPx(), shadowColor)
         }
         if (look.solid) {
             drawSolid(look, radiusPx)
@@ -60,7 +60,7 @@ internal fun DrawScope.drawOutsideShadow(
     radiusPx: Float,
     blurPx: Float,
     color: Color,
-    offsetYPx: Float = blurPx * 0.35f
+    offsetYPx: Float = blurPx * 0.7f
 ) {
     if (color.alpha <= 0f || blurPx <= 0f) return
     val hole = Path().apply {

@@ -257,7 +257,6 @@ private fun Modifier.pillStyle(look: AppLook, held: Float): Modifier {
         if (look.solid) {
             drawRoundRect(color = look.accent, cornerRadius = cr)
         } else {
-            drawOutsideShadow(rpx, (10f + 6f * held).dp.toPx(), look.accent.copy(alpha = 0.55f))
             val clear = Color.White.copy(alpha = 0f)
             val topAlpha = 0.52f - 0.18f * held
             val bottomAlpha = 0.26f - 0.14f * held
