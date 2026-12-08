@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -339,7 +340,7 @@ fun BounceSlider(level: Int, onChange: (Int) -> Unit, modifier: Modifier = Modif
                     .align(Alignment.CenterStart)
                     .offset { IntOffset((usable * fraction).roundToInt(), 0) }
                     .size(24.dp)
-                    .shadow(3.dp, CircleShape)
+                    .drawBehind { drawCircle(Color.Black.copy(alpha = 0.25f), radius = size.minDimension / 2f + 1.dp.toPx(), center = center.copy(y = center.y + 1.5.dp.toPx())) }
                     .clip(CircleShape)
                     .background(Color.White)
             )

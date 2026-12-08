@@ -251,45 +251,37 @@ private fun TabButton(tab: MainTab, isSelected: Boolean, look: AppLook, onTap: (
 
 private fun Modifier.pillStyle(look: AppLook, held: Float): Modifier {
     val radius = (look.radius - 2.dp).coerceAtLeast(8.dp)
-    val shape = RoundedCornerShape(radius)
-    return if (look.solid) {
-        this.clip(shape).background(look.accent)
-    } else {
-        this
-            .shadow(
-                elevation = (8f + 6f * held).dp,
-                shape = shape,
-                clip = false,
-                ambientColor = look.accent.copy(alpha = 0.6f),
-                spotColor = look.accent
+    return this.drawBehind {
+        val rpx = radius.toPx()
+        val cr = CornerRadius(rpx, rpx)
+        if (look.solid) {
+            drawRoundRect(color = look.accent, cornerRadius = cr)
+        } else {
+            drawOutsideShadow(rpx, (10f + 6f * held).dp.toPx(), look.accent.copy(alpha = 0.55f))
+            val clear = Color.White.copy(alpha = 0f)
+            val topAlpha = 0.52f - 0.18f * held
+            val bottomAlpha = 0.26f - 0.14f * held
+            val domeAlpha = 0.35f + 0.15f * held
+            val borderAlpha = 0.35f + 0.25f * held
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    listOf(look.accent.copy(alpha = topAlpha), look.accent.copy(alpha = bottomAlpha))
+                ),
+                cornerRadius = cr
             )
-            .clip(shape)
-            .drawBehind {
-                val rpx = radius.toPx()
-                val cr = CornerRadius(rpx, rpx)
-                val topAlpha = 0.52f - 0.18f * held
-                val bottomAlpha = 0.26f - 0.14f * held
-                val domeAlpha = 0.35f + 0.15f * held
-                val borderAlpha = 0.35f + 0.25f * held
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        listOf(look.accent.copy(alpha = topAlpha), look.accent.copy(alpha = bottomAlpha))
-                    ),
-                    cornerRadius = cr
-                )
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color.White.copy(alpha = domeAlpha), Color.Transparent),
-                        startY = 0f,
-                        endY = size.height * 0.48f
-                    ),
-                    cornerRadius = cr
-                )
-                drawRoundRect(
-                    color = Color.White.copy(alpha = borderAlpha),
-                    cornerRadius = cr,
-                    style = Stroke(width = 1.dp.toPx())
-                )
-            }
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = domeAlpha), clear),
+                    startY = 0f,
+                    endY = size.height * 0.48f
+                ),
+                cornerRadius = cr
+            )
+            drawRoundRect(
+                color = Color.White.copy(alpha = borderAlpha),
+                cornerRadius = cr,
+                style = Stroke(width = 1.dp.toPx())
+            )
+        }
     }
 }

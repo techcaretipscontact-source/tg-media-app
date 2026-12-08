@@ -1,22 +1,21 @@
 package com.tgmedia.app.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tgmedia.app.ui.theme.AppLook
@@ -24,23 +23,23 @@ import com.tgmedia.app.ui.theme.LocalAppLook
 
 /**
  * Glass or solid card surface, depending on the Surface setting.
- * Glass is drawn with layered translucent fills, edges and highlights (no backdrop blur).
+ * Everything is painted in one draw pass: no elevation shadows and no clip layers,
+ * so text and icons inside can never pick up stray boxes.
  */
 @Composable
 fun Modifier.glassSurface(cornerRadius: Dp, elevated: Boolean = true): Modifier {
     val look = LocalAppLook.current
-    val shape = RoundedCornerShape(cornerRadius)
-    return if (look.solid) {
-        this
-            .shadow(if (elevated) 3.dp else 0.dp, shape, clip = false)
-            .clip(shape)
-            .background(look.solidCard)
-            .border(1.dp, look.text.copy(alpha = 0.08f), shape)
-    } else {
-        this
-            .shadow(if (elevated) 8.dp else 0.dp, shape, clip = false)
-            .clip(shape)
-            .drawBehind { drawGlass(look, cornerRadius.toPx()) }
+    return this.drawBehind {
+        val radiusPx = cornerRadius.toPx()
+        if (elevated) {
+            val shadowColor = Color.Black.copy(alpha = if (look.isLight) 0.14f else 0.40f)
+            drawOutsideShadow(radiusPx, if (look.solid) 3.dp.toPx() else 8.dp.toPx(), shadowColor)
+        }
+        if (look.solid) {
+            drawSolid(look, radiusPx)
+        } else {
+            drawGlass(look, radiusPx)
+        }
     }
 }
 
@@ -56,6 +55,31 @@ fun GlassCard(
     }
 }
 
+/** Soft shadow drawn only outside the shape, so it never shows through translucent glass. */
+internal fun DrawScope.drawOutsideShadow(
+    radiusPx: Float,
+    blurPx: Float,
+    color: Color,
+    offsetYPx: Float = blurPx * 0.35f
+) {
+    if (color.alpha <= 0f || blurPx <= 0f) return
+    val hole = Path().apply {
+        addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radiusPx, radiusPx)))
+    }
+    clipPath(hole, clipOp = ClipOp.Difference) {
+        val steps = 8
+        for (i in steps downTo 1) {
+            val grow = blurPx * (i / steps.toFloat())
+            drawRoundRect(
+                color = color.copy(alpha = color.alpha / 4f),
+                topLeft = Offset(-grow, -grow + offsetYPx),
+                size = Size(size.width + grow * 2f, size.height + grow * 2f),
+                cornerRadius = CornerRadius(radiusPx + grow, radiusPx + grow)
+            )
+        }
+    }
+}
+
 private fun DrawScope.insetStroke(brush: Brush, widthPx: Float, radiusPx: Float) {
     val half = widthPx / 2f
     val r = (radiusPx - half).coerceAtLeast(0f)
@@ -68,9 +92,16 @@ private fun DrawScope.insetStroke(brush: Brush, widthPx: Float, radiusPx: Float)
     )
 }
 
+private fun DrawScope.drawSolid(look: AppLook, radiusPx: Float) {
+    drawRoundRect(color = look.solidCard, cornerRadius = CornerRadius(radiusPx, radiusPx))
+    insetStroke(SolidColor(look.text.copy(alpha = 0.08f)), 1.dp.toPx(), radiusPx)
+}
+
 private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float) {
     val cr = CornerRadius(radiusPx, radiusPx)
     val edgeBase = if (look.isLight) Color.Black else Color.White
+    // Gradients fade to a transparent version of the same color, never to black.
+    val clear = Color.White.copy(alpha = 0f)
 
     // body
     if (look.settings.lite) {
@@ -89,7 +120,7 @@ private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float) {
     // soft light over the top 40 percent
     drawRoundRect(
         brush = Brush.verticalGradient(
-            colors = listOf(Color.White.copy(alpha = 0.2f), Color.Transparent),
+            colors = listOf(Color.White.copy(alpha = 0.2f), clear),
             startY = 0f,
             endY = size.height * 0.4f
         ),
@@ -102,7 +133,7 @@ private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float) {
     // highlight on the upper edge
     insetStroke(
         Brush.verticalGradient(
-            colors = listOf(Color.White.copy(alpha = 0.55f), Color.Transparent),
+            colors = listOf(Color.White.copy(alpha = 0.55f), clear),
             startY = 0f,
             endY = size.height * 0.2f
         ),
@@ -130,12 +161,13 @@ private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float) {
 
     // thick, rounded liquid edge
     if (look.settings.liquid) {
+        val darkAlpha = if (look.isLight) 0.10f else 0.25f
         insetStroke(
             Brush.linearGradient(
                 colors = listOf(
                     Color.White.copy(alpha = 0.35f),
-                    Color.Transparent,
-                    Color.Black.copy(alpha = 0.25f)
+                    clear,
+                    Color.Black.copy(alpha = darkAlpha)
                 ),
                 start = Offset.Zero,
                 end = Offset(size.width, size.height)
