@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.components
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
@@ -22,18 +23,30 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tgmedia.app.ui.theme.BOUNCE_OVERSHOOT
 import com.tgmedia.app.ui.theme.BOUNCE_PRESS_SCALE
 import com.tgmedia.app.ui.theme.LocalAppLook
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Card: shrinks, glows and jellies. TopBar: glows only. Button: shrinks only. */
-enum class TouchKind { Card, TopBar, Button }
+/**
+ * Card: shrinks, glows, jellies and can be dragged sideways.
+ * Row: a plain card or list row. Shrinks and can be dragged sideways.
+ * TopBar: glows and can be dragged in any direction.
+ * Button: shrinks only.
+ */
+enum class TouchKind { Card, Row, TopBar, Button }
 
 /** Lets the innermost pressable claim a touch so the card around it stays still. */
 internal object TouchArbiter {
@@ -82,7 +95,7 @@ object GlowState {
 }
 
 /** cubic-bezier easing that is allowed to overshoot past 1 (the springy release curve). */
-private class SpringBezier(
+internal class SpringBezier(
     private val x1: Float,
     private val y1: Float,
     private val x2: Float,
@@ -116,6 +129,8 @@ private val JELLY_EASE = CubicBezierEasing(0.33f, 0f, 0.4f, 1f)
 private class TouchAnim {
     val sx = Animatable(1f)
     val sy = Animatable(1f)
+    val dx = Animatable(0f)
+    val dy = Animatable(0f)
 
     suspend fun pressIn(scale: Float) {
         coroutineScope {
@@ -129,6 +144,17 @@ private class TouchAnim {
         coroutineScope {
             launch { sx.animateTo(1f, tween(500, easing = ease)) }
             launch { sy.animateTo(1f, tween(500, easing = ease)) }
+        }
+    }
+
+    /** After a drag: slide back to the original place and size over 750 ms. */
+    suspend fun releaseDrag(overshoot: Float) {
+        val ease = SpringBezier(0.34f, overshoot, 0.5f, 1f)
+        coroutineScope {
+            launch { dx.animateTo(0f, tween(750, easing = ease)) }
+            launch { dy.animateTo(0f, tween(750, easing = ease)) }
+            launch { sx.animateTo(1f, tween(750, easing = ease)) }
+            launch { sy.animateTo(1f, tween(750, easing = ease)) }
         }
     }
 
@@ -168,10 +194,16 @@ private class PressState {
     var y = 0f
 }
 
+private class ClickGuard {
+    var until = 0L
+}
+
 /**
- * Press feedback shared by every touchable thing.
- * Feedback starts 70 ms after the finger lands; if the finger moves more than 8 dp before
- * that it is treated as a scroll and nothing happens. A quick tap gets feedback at once.
+ * Touch feel shared by every touchable thing.
+ * - Press: feedback starts 70 ms after the finger lands. If the finger scrolls first, nothing happens.
+ *   A quick tap gets feedback at once.
+ * - Drag: after 14 dp of sideways movement (any direction for top bars) the element follows the
+ *   finger with resistance and springs back on release. Smaller movement is still a tap.
  */
 @Composable
 internal fun Modifier.touchFeel(
@@ -179,14 +211,15 @@ internal fun Modifier.touchFeel(
     kind: TouchKind,
     glowKey: Any?,
     enabled: Boolean,
-    onClick: (() -> Unit)?
+    tap: (() -> Unit)?
 ): Modifier {
     val look = LocalAppLook.current
     val density = LocalDensity.current
     val reduceMotion = rememberReduceMotion()
     val scope = rememberCoroutineScope()
     val anim = remember { TouchAnim() }
-    val currentOnClick by rememberUpdatedState(onClick)
+    val guard = remember { ClickGuard() }
+    val currentTap by rememberUpdatedState(tap)
 
     val settings = look.settings
     val level = settings.bounceLevel.coerceIn(0, 5)
@@ -197,16 +230,25 @@ internal fun Modifier.touchFeel(
     val jelly = kind == TouchKind.Card && bounceOn && !look.solid && settings.liquid
     val glowOn = glowKey != null && !look.solid && settings.glow && !reduceMotion
     val wobble = look.wobble
+    val dragCapable = kind != TouchKind.Button
+    val dragBoth = kind == TouchKind.TopBar
+    val dragOn = dragCapable && bounceOn
+    val gain = 0.28f * look.bounceMul
     val slopPx = with(density) { 8.dp.toPx() }
+    val dragSlopPx = with(density) { 14.dp.toPx() }
+    val maxX = with(density) { 30.dp.toPx() }
+    val maxY = with(density) { 24.dp.toPx() }
 
     var chain: Modifier = this
         .graphicsLayer {
+            translationX = anim.dx.value
+            translationY = anim.dy.value
             scaleX = anim.sx.value
             scaleY = anim.sy.value
         }
         .then(surface)
 
-    chain = chain.pointerInput(enabled, pressScale, overshoot, jelly, glowOn, wobble) {
+    chain = chain.pointerInput(enabled, pressScale, overshoot, jelly, glowOn, wobble, dragOn, gain) {
         if (!enabled) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
@@ -221,7 +263,11 @@ internal fun Modifier.touchFeel(
             val st = PressState()
             st.x = down.position.x
             st.y = down.position.y
-            val startPos = down.position
+            var rawX = 0f
+            var rawY = 0f
+            var dragging = false
+            var scrollIntent = false
+            var upSeen = false
 
             val startFeedback: () -> Unit = {
                 st.started = true
@@ -237,6 +283,27 @@ internal fun Modifier.touchFeel(
                 }
             }
 
+            val dropFeedback: () -> Unit = {
+                st.cancelled = true
+                startJob.cancel()
+                if (st.started) {
+                    scope.launch { anim.springBack(overshoot) }
+                    if (glowKey != null) {
+                        scope.launch { GlowState.release(glowKey) }
+                    }
+                }
+            }
+            val startDrag: () -> Unit = {
+                dragging = true
+                startJob.cancel()
+                val wasStarted = st.started
+                st.started = true
+                scope.launch { anim.pressIn(1.015f) }
+                if (glowOn && glowKey != null && !wasStarted) {
+                    scope.launch { GlowState.show(glowKey, st.x, st.y) }
+                }
+            }
+
             var finger = true
             while (finger) {
                 val event = awaitPointerEvent()
@@ -247,21 +314,46 @@ internal fun Modifier.touchFeel(
                 } else {
                     st.x = change.position.x
                     st.y = change.position.y
+                    val delta = change.positionChange()
+                    rawX += delta.x
+                    rawY += delta.y
                     if (!change.pressed) {
+                        upSeen = true
                         finger = false
-                    } else if (!st.cancelled) {
-                        val moved = (change.position - startPos).getDistance()
-                        if (moved > slopPx) {
-                            // The finger is scrolling or dragging: drop the feedback.
-                            st.cancelled = true
-                            startJob.cancel()
-                            if (st.started) {
-                                scope.launch { anim.springBack(overshoot) }
-                                if (glowKey != null) {
-                                    scope.launch { GlowState.release(glowKey) }
-                                }
+                        if (dragging) {
+                            change.consume()
+                        }
+                    } else if (dragging) {
+                        change.consume()
+                        val tx = (rawX * gain).coerceIn(-maxX, maxX)
+                        val ty = if (dragBoth) (rawY * gain).coerceIn(-maxY, maxY) else 0f
+                        scope.launch {
+                            anim.dx.snapTo(tx)
+                            anim.dy.snapTo(ty)
+                        }
+                        if (glowOn && glowKey != null) {
+                            GlowState.move(glowKey, st.x, st.y)
+                        }
+                    } else if (!st.cancelled && !scrollIntent) {
+                        val ax = abs(rawX)
+                        val ay = abs(rawY)
+                        val dist = hypot(ax, ay)
+                        if (!dragCapable) {
+                            if (dist > slopPx) {
+                                dropFeedback()
                             }
-                        } else if (st.started && glowOn && glowKey != null) {
+                        } else if (dragBoth) {
+                            if (dist > dragSlopPx) {
+                                if (dragOn) startDrag() else dropFeedback()
+                            }
+                        } else if (ay > slopPx && ay >= ax) {
+                            // Mostly vertical: the list is scrolling, so drop the feedback.
+                            scrollIntent = true
+                            dropFeedback()
+                        } else if (ax > dragSlopPx && ax > ay) {
+                            if (dragOn) startDrag() else dropFeedback()
+                        }
+                        if (st.started && !st.cancelled && glowOn && glowKey != null) {
                             GlowState.move(glowKey, st.x, st.y)
                         }
                     }
@@ -269,7 +361,13 @@ internal fun Modifier.touchFeel(
             }
 
             startJob.cancel()
-            if (!st.cancelled) {
+            if (dragging) {
+                guard.until = SystemClock.uptimeMillis() + 60L
+                scope.launch { anim.releaseDrag(overshoot) }
+                if (glowKey != null && glowOn) {
+                    scope.launch { GlowState.release(glowKey) }
+                }
+            } else if (!st.cancelled) {
                 val wasStarted = st.started
                 st.started = true
                 scope.launch {
@@ -291,22 +389,41 @@ internal fun Modifier.touchFeel(
                     }
                 }
             }
+
+            // Cards, rows and bars handle the tap here so a slightly shaky finger (up to 14 dp)
+            // still counts as a tap.
+            if (dragCapable && upSeen && !dragging && !scrollIntent) {
+                val total = hypot(rawX, rawY)
+                if (total <= dragSlopPx && SystemClock.uptimeMillis() >= guard.until) {
+                    currentTap?.invoke()
+                }
+            }
         }
     }
 
-    if (onClick != null) {
-        chain = chain.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            enabled = enabled
-        ) {
-            currentOnClick?.invoke()
+    if (tap != null) {
+        if (dragCapable) {
+            chain = chain.semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick(label = null) {
+                    currentTap?.invoke()
+                    true
+                }
+            }
+        } else {
+            chain = chain.clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = enabled
+            ) {
+                currentTap?.invoke()
+            }
         }
     }
     return chain
 }
 
-/** A glass surface that reacts to touch: shrinks, glows and jellies like the demo. */
+/** A glass surface that reacts to touch: shrinks, glows, jellies and can be dragged like the demo. */
 @Composable
 fun Modifier.glassPressable(
     cornerRadius: Dp,
@@ -322,11 +439,11 @@ fun Modifier.glassPressable(
         kind = kind,
         glowKey = glowKey,
         enabled = enabled,
-        onClick = onClick
+        tap = onClick
     )
 }
 
-/** Makes any element shrink a little while pressed and spring back, with a click action. */
+/** Makes a button-like element shrink a little while pressed and spring back, with a click action. */
 @Composable
 fun Modifier.pressable(enabled: Boolean = true, onClick: () -> Unit): Modifier =
     this.touchFeel(
@@ -334,5 +451,16 @@ fun Modifier.pressable(enabled: Boolean = true, onClick: () -> Unit): Modifier =
         kind = TouchKind.Button,
         glowKey = null,
         enabled = enabled,
-        onClick = onClick
+        tap = onClick
+    )
+
+/** Same for a plain card or list row: it also follows a sideways drag and springs back. */
+@Composable
+fun Modifier.pressableCard(enabled: Boolean = true, onClick: () -> Unit): Modifier =
+    this.touchFeel(
+        surface = Modifier,
+        kind = TouchKind.Row,
+        glowKey = null,
+        enabled = enabled,
+        tap = onClick
     )
