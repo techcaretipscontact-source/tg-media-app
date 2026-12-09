@@ -44,6 +44,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tgmedia.app.config.AdminEditAction
 import com.tgmedia.app.ui.components.pressable
+import com.tgmedia.app.ui.components.pressableCard
+import com.tgmedia.app.ui.components.rubberBand
 import com.tgmedia.app.config.AdminGroupBar
 import com.tgmedia.app.config.AdminGroupButton
 import com.tgmedia.app.config.ConfigRepository
@@ -199,7 +201,7 @@ private fun ReadyList(
         return
     }
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().rubberBand(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -264,9 +266,9 @@ private fun MediaRow(
     var base = Modifier.fillMaxWidth() as Modifier
     if (isPlayableVideo) {
         if (selecting) {
-            base = base.pressable { GroupSelection.toggle(item.messageId) }
+            base = base.pressableCard { GroupSelection.toggle(item.messageId) }
         } else {
-            base = base.pressable { onPlayVideo(item.videoFileId) }
+            base = base.pressableCard { onPlayVideo(item.videoFileId) }
         }
     }
     Card(modifier = base) {

@@ -55,6 +55,7 @@ import com.tgmedia.app.ui.components.SegmentedControl
 import com.tgmedia.app.ui.components.SettingCard
 import com.tgmedia.app.ui.components.SwitchRow
 import com.tgmedia.app.ui.components.plainClickable
+import com.tgmedia.app.ui.components.rubberBand
 import com.tgmedia.app.ui.theme.BOUNCE_NAMES
 import com.tgmedia.app.ui.theme.CornerStyle
 import com.tgmedia.app.ui.theme.GlassStyle
@@ -89,6 +90,7 @@ fun MeScreen(onOpenAppearance: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxSize()
+            .rubberBand()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
     ) {

@@ -32,6 +32,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tgmedia.app.config.AdminEditAction
 import com.tgmedia.app.ui.components.pressable
+import com.tgmedia.app.ui.components.pressableCard
+import com.tgmedia.app.ui.components.rubberBand
 import com.tgmedia.app.config.AdminSeriesActions
 import com.tgmedia.app.config.ConfigRepository
 import com.tgmedia.app.config.MediaOverride
@@ -64,7 +66,7 @@ fun SeriesCard(series: SeriesGroup, onClick: () -> Unit) {
     }
     val mini = if (series.coverFileId != 0 || firstOverrideThumb != 0) null else firstItem?.miniThumbnail
 
-    Card(modifier = Modifier.fillMaxWidth().pressable(onClick = onClick)) {
+    Card(modifier = Modifier.fillMaxWidth().pressableCard(onClick = onClick)) {
         Row(modifier = Modifier.padding(12.dp)) {
             ThumbnailImage(miniThumbnail = mini, thumbnailFileId = coverId)
             Spacer(Modifier.width(12.dp))
@@ -123,7 +125,7 @@ fun SeriesScreen(
         } else {
             val list = episodes
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().rubberBand(),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -170,7 +172,7 @@ fun SeriesScreen(
 private fun EpisodeRow(index: Int, item: MediaItem, ov: MediaOverride?, onClick: () -> Unit) {
     val title = ov?.title?.takeIf { it.isNotBlank() } ?: item.caption
     val customThumb = ov?.thumbnailFileId ?: 0
-    Card(modifier = Modifier.fillMaxWidth().pressable(onClick = onClick)) {
+    Card(modifier = Modifier.fillMaxWidth().pressableCard(onClick = onClick)) {
         Row(modifier = Modifier.padding(12.dp)) {
             ThumbnailImage(
                 miniThumbnail = if (customThumb != 0) null else item.miniThumbnail,

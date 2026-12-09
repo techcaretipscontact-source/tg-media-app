@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tgmedia.app.ui.components.ColorDot
 import com.tgmedia.app.ui.components.RainbowDot
+import com.tgmedia.app.ui.components.rubberBand
 import com.tgmedia.app.ui.components.ScreenTopBar
 import com.tgmedia.app.ui.components.SegmentedControl
 import com.tgmedia.app.ui.components.SettingCard
@@ -53,6 +54,7 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxSize()
+            .rubberBand()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
     ) {
