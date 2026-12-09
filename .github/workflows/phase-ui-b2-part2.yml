@@ -1,0 +1,168 @@
+name: Phase UI-B2 Part 2 (use drag and rubber-band on screens, build)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+      TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+      TG_ADMIN_USER_ID: ${{ secrets.TG_ADMIN_USER_ID }}
+      TG_CONFIG_CHANNEL_ID: ${{ secrets.TG_CONFIG_CHANNEL_ID }}
+      TG_CONFIG_CHANNEL_USERNAME: ${{ secrets.TG_CONFIG_CHANNEL_USERNAME }}
+    steps:
+      - name: Check secrets
+        run: |
+          if [ -z "$TG_CONFIG_CHANNEL_USERNAME" ]; then
+            echo "ERROR: secret TG_CONFIG_CHANNEL_USERNAME is missing"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Check part 1 was run
+        run: |
+          grep -q "fun Modifier.rubberBand" app/src/main/java/com/tgmedia/app/ui/components/RubberBand.kt || { echo "ERROR: run Phase UI-B2 Part 1 first"; exit 1; }
+
+      - name: Ensure stable debug keystore
+        run: |
+          mkdir -p keystore
+          if [ ! -f keystore/debug.keystore ]; then
+            keytool -genkeypair -v -keystore keystore/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=TG Media Debug, OU=Dev, O=TG Media, L=Unknown, S=Unknown, C=US"
+          fi
+          grep -qxF '!keystore/debug.keystore' .gitignore || echo '!keystore/debug.keystore' >> .gitignore
+
+      - name: Patch screens (safe to run again)
+        run: |
+          cat > /tmp/patch_b2.py <<'PY_EOF'
+          import re
+          import sys
+
+          BASE = "app/src/main/java/com/tgmedia/app/"
+
+          def read(path):
+              with open(path, "r", encoding="utf-8") as f:
+                  return f.read()
+
+          def write(path, text):
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(text)
+              print("patched " + path)
+
+          def add_import(src, anchor, new_imports):
+              if src.count(anchor) != 1:
+                  print("ERROR: import anchor not found exactly once: " + anchor.strip())
+                  sys.exit(1)
+              return src.replace(anchor, anchor + new_imports)
+
+          # ---------- Home list: cards follow a sideways drag, the list gets an elastic edge ----------
+          path = BASE + "ui/channel/ChannelScreen.kt"
+          src = read(path)
+          if ".rubberBand()" in src:
+              print("already patched: " + path)
+          else:
+              if src.count("base = base.pressable {") != 2:
+                  print("ERROR: expected 2 base.pressable usages in ChannelScreen.kt")
+                  sys.exit(1)
+              src = src.replace("base = base.pressable {", "base = base.pressableCard {")
+              src, n = re.subn(r"(LazyColumn\(\s*modifier = Modifier\.fillMaxSize\(\))", r"\1.rubberBand()", src, count=1)
+              if n != 1:
+                  print("ERROR: LazyColumn not found in ChannelScreen.kt")
+                  sys.exit(1)
+              src = add_import(src, "import com.tgmedia.app.ui.components.pressable\n",
+                               "import com.tgmedia.app.ui.components.pressableCard\nimport com.tgmedia.app.ui.components.rubberBand\n")
+              write(path, src)
+
+          # ---------- Group page ----------
+          path = BASE + "ui/series/SeriesScreen.kt"
+          src = read(path)
+          if ".rubberBand()" in src:
+              print("already patched: " + path)
+          else:
+              old = "Card(modifier = Modifier.fillMaxWidth().pressable(onClick = onClick)) {"
+              if src.count(old) != 2:
+                  print("ERROR: expected 2 pressable cards in SeriesScreen.kt")
+                  sys.exit(1)
+              src = src.replace(old, "Card(modifier = Modifier.fillMaxWidth().pressableCard(onClick = onClick)) {")
+              src, n = re.subn(r"(LazyColumn\(\s*modifier = Modifier\.fillMaxSize\(\))", r"\1.rubberBand()", src, count=1)
+              if n != 1:
+                  print("ERROR: LazyColumn not found in SeriesScreen.kt")
+                  sys.exit(1)
+              src = add_import(src, "import com.tgmedia.app.ui.components.pressable\n",
+                               "import com.tgmedia.app.ui.components.pressableCard\nimport com.tgmedia.app.ui.components.rubberBand\n")
+              write(path, src)
+
+          # ---------- Me and Appearance: elastic edge on the scrolling column ----------
+          for rel, anchor in (
+              ("ui/me/MeScreen.kt", "import com.tgmedia.app.ui.components.plainClickable\n"),
+              ("ui/me/AppearanceScreen.kt", "import com.tgmedia.app.ui.components.RainbowDot\n"),
+          ):
+              path = BASE + rel
+              src = read(path)
+              if ".rubberBand()" in src:
+                  print("already patched: " + path)
+                  continue
+              old = "            .verticalScroll(rememberScrollState())\n"
+              if src.count(old) != 1:
+                  print("ERROR: expected one verticalScroll in " + path)
+                  sys.exit(1)
+              src = src.replace(old, "            .rubberBand()\n" + old)
+              src = add_import(src, anchor, "import com.tgmedia.app.ui.components.rubberBand\n")
+              write(path, src)
+          PY_EOF
+          python3 /tmp/patch_b2.py
+          grep -q "rubberBand()" app/src/main/java/com/tgmedia/app/ui/channel/ChannelScreen.kt || { echo "ERROR: ChannelScreen not patched"; exit 1; }
+          grep -q "rubberBand()" app/src/main/java/com/tgmedia/app/ui/series/SeriesScreen.kt || { echo "ERROR: SeriesScreen not patched"; exit 1; }
+          grep -q "rubberBand()" app/src/main/java/com/tgmedia/app/ui/me/MeScreen.kt || { echo "ERROR: MeScreen not patched"; exit 1; }
+          grep -q "rubberBand()" app/src/main/java/com/tgmedia/app/ui/me/AppearanceScreen.kt || { echo "ERROR: AppearanceScreen not patched"; exit 1; }
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "UI B2 part 2: drag and rubber-band on screens"
+          git push
+
+      - name: Add TDLib (Java + arm64 native library)
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d tdx
+          mkdir -p app/src/main/java/org/drinkless/tdlib app/src/main/jniLibs/arm64-v8a
+          cp tdx/tdlib/java/org/drinkless/tdlib/*.java app/src/main/java/org/drinkless/tdlib/
+          cp tdx/tdlib/libs/arm64-v8a/libtdjni.so app/src/main/jniLibs/arm64-v8a/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build both flavor debug APKs
+        run: gradle assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-standard-apk
+          path: app/build/outputs/apk/standard/debug/*.apk
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-admin-apk
+          path: app/build/outputs/apk/admin/debug/*.apk
+          retention-days: 14
