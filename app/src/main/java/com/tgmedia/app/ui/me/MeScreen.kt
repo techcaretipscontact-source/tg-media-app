@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tgmedia.app.config.AdminToolsCard
 import com.tgmedia.app.telegram.TelegramAuth
 import com.tgmedia.app.ui.components.BounceSlider
 import com.tgmedia.app.ui.components.GlassCard
@@ -66,7 +67,12 @@ import com.tgmedia.app.ui.theme.ThemeStore
 import org.drinkless.tdlib.TdApi
 
 @Composable
-fun MeScreen(onOpenAppearance: () -> Unit, modifier: Modifier = Modifier) {
+fun MeScreen(
+    onOpenAppearance: () -> Unit,
+    modifier: Modifier = Modifier,
+    onOpenAdminVideos: () -> Unit = {},
+    onOpenFinder: () -> Unit = {}
+) {
     val look = LocalAppLook.current
     val settings by ThemeStore.settings.collectAsState()
     var more by remember { mutableStateOf(false) }
@@ -147,6 +153,9 @@ fun MeScreen(onOpenAppearance: () -> Unit, modifier: Modifier = Modifier) {
                 }
             }
         }
+
+        Spacer(Modifier.height(12.dp))
+        AdminToolsCard(onOpenVideos = onOpenAdminVideos, onOpenFinder = onOpenFinder)
 
         Row(
             modifier = Modifier
