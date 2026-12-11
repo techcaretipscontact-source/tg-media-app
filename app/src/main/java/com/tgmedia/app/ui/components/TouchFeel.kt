@@ -46,7 +46,7 @@ import kotlinx.coroutines.launch
  * TopBar: glows and can be dragged in any direction.
  * Button: shrinks only.
  */
-enum class TouchKind { Card, Row, TopBar, Button }
+enum class TouchKind { Card, Row, TopBar, Button, Tile }
 
 /** Lets the innermost pressable claim a touch so the card around it stays still. */
 internal object TouchArbiter {
@@ -227,10 +227,10 @@ internal fun Modifier.touchFeel(
     val scales = kind != TouchKind.TopBar && bounceOn
     val pressScale = if (scales) BOUNCE_PRESS_SCALE[level] else 1f
     val overshoot = BOUNCE_OVERSHOOT[level]
-    val jelly = kind == TouchKind.Card && bounceOn && !look.solid && settings.liquid
+    val jelly = (kind == TouchKind.Card || kind == TouchKind.Tile) && bounceOn && !look.solid && settings.liquid
     val glowOn = glowKey != null && !look.solid && settings.glow && !reduceMotion
     val wobble = look.wobble
-    val dragCapable = kind != TouchKind.Button
+    val dragCapable = kind != TouchKind.Button && kind != TouchKind.Tile
     val dragBoth = kind == TouchKind.TopBar
     val dragOn = dragCapable && bounceOn
     val gain = 0.28f * look.bounceMul
@@ -268,6 +268,7 @@ internal fun Modifier.touchFeel(
             var dragging = false
             var scrollIntent = false
             var upSeen = false
+            var childConsumed = false
 
             val startFeedback: () -> Unit = {
                 st.started = true
@@ -318,6 +319,9 @@ internal fun Modifier.touchFeel(
                     rawX += delta.x
                     rawY += delta.y
                     if (!change.pressed) {
+                        if (change.isConsumed) {
+                            childConsumed = true
+                        }
                         upSeen = true
                         finger = false
                         if (dragging) {
@@ -392,7 +396,7 @@ internal fun Modifier.touchFeel(
 
             // Cards, rows and bars handle the tap here so a slightly shaky finger (up to 14 dp)
             // still counts as a tap.
-            if (dragCapable && upSeen && !dragging && !scrollIntent) {
+            if (dragCapable && upSeen && !dragging && !scrollIntent && !childConsumed) {
                 val total = hypot(rawX, rawY)
                 if (total <= dragSlopPx && SystemClock.uptimeMillis() >= guard.until) {
                     currentTap?.invoke()

@@ -8,11 +8,46 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.drinkless.tdlib.TdApi
 import org.json.JSONObject
 
+/** What a group is: a series, a movie or a fan dub. The admin chooses. */
+object GroupKind {
+    const val SERIES = "series"
+    const val MOVIE = "movie"
+    const val FANDUB = "fandub"
+
+    fun normalize(raw: String?): String = when (raw) {
+        MOVIE -> MOVIE
+        FANDUB -> FANDUB
+        else -> SERIES
+    }
+}
+
 data class SeriesGroup(
     val id: String,
     val title: String,
     val coverFileId: Int,
-    val episodeIds: List<Long>
+    val episodeIds: List<Long>,
+    val kind: String = GroupKind.SERIES
+)
+
+/** Season and episode numbers the admin typed for one video. Either or both may be missing. */
+data class EpisodeBadge(val season: Int?, val episode: Int?) {
+    /** "S1 E6", "E6", "S2", or null when there is nothing to show. */
+    fun label(): String? {
+        val s = season
+        val e = episode
+        return when {
+            s != null && e != null -> "S" + s + " E" + e
+            e != null -> "E" + e
+            s != null -> "S" + s
+            else -> null
+        }
+    }
+}
+
+/** What the admin picked for Home. A null list means the admin has not chosen yet. */
+data class HomeConfig(
+    val featured: List<String>?,
+    val latest: List<Long>?
 )
 
 // Admin picks videos here before creating a group.
@@ -39,12 +74,21 @@ object GroupSelection {
     }
 }
 
-// Reads series (groups) from the public config channel.
-// Text message:  {"type":"series","sid":"abc","title":"Name","eps":[1,2,3]}   (add "deleted":true to remove)
-// Photo message: caption {"type":"cover","sid":"abc"}  (the photo is the cover)
+// Reads everything the admin saved in the public config channel. All of it is plain text messages:
+//   group:   {"type":"series","sid":"abc","title":"Name","kind":"movie","eps":[1,2,3]}  ("deleted":true removes it)
+//   cover:   photo message with caption {"type":"cover","sid":"abc"}
+//   home:    {"type":"home","featured":["abc","def"],"latest":[11,22,33]}
+//   badge:   {"type":"badge","id":11,"s":1,"e":6}  ("clear":true removes it)
+// Messages arrive newest first, so the first value seen for a field wins.
 object SeriesRepository {
     private val _series = MutableStateFlow<List<SeriesGroup>>(emptyList())
     val series: StateFlow<List<SeriesGroup>> = _series.asStateFlow()
+
+    private val _home = MutableStateFlow(HomeConfig(null, null))
+    val home: StateFlow<HomeConfig> = _home.asStateFlow()
+
+    private val _badges = MutableStateFlow<Map<Long, EpisodeBadge>>(emptyMap())
+    val badges: StateFlow<Map<Long, EpisodeBadge>> = _badges.asStateFlow()
 
     private class Acc {
         var seen = false
@@ -52,6 +96,14 @@ object SeriesRepository {
         var title: String? = null
         var eps: List<Long>? = null
         var cover = 0
+        var kind: String? = null
+    }
+
+    private class Collected {
+        val groups = LinkedHashMap<String, Acc>()
+        var featured: List<String>? = null
+        var latest: List<Long>? = null
+        val badges = HashMap<Long, EpisodeBadge?>()
     }
 
     fun refresh() {
@@ -59,7 +111,7 @@ object SeriesRepository {
         if (username.isEmpty()) return
         TelegramAuth.request(TdApi.SearchPublicChat(username)) { r ->
             if (r is TdApi.Chat) {
-                collectPage(r.id, 0L, LinkedHashMap(), 0)
+                collectPage(r.id, 0L, Collected(), 0)
             }
         }
     }
@@ -77,21 +129,43 @@ object SeriesRepository {
         _series.value = _series.value.filter { it.id != id }
     }
 
-    private fun finish(acc: LinkedHashMap<String, Acc>) {
+    fun setHomeLocal(config: HomeConfig) {
+        _home.value = config
+    }
+
+    fun setBadgeLocal(id: Long, badge: EpisodeBadge?) {
+        val cur = HashMap(_badges.value)
+        if (badge == null || badge.label() == null) {
+            cur.remove(id)
+        } else {
+            cur[id] = badge
+        }
+        _badges.value = cur
+    }
+
+    private fun finish(c: Collected) {
         val result = ArrayList<SeriesGroup>()
-        for ((sid, a) in acc) {
+        for ((sid, a) in c.groups) {
             val t = a.title
             val eps = a.eps
             if (a.seen && !a.deleted && !t.isNullOrBlank() && !eps.isNullOrEmpty()) {
-                result.add(SeriesGroup(sid, t, a.cover, eps))
+                result.add(SeriesGroup(sid, t, a.cover, eps, GroupKind.normalize(a.kind)))
             }
         }
         _series.value = result
+        _home.value = HomeConfig(c.featured, c.latest)
+        val map = HashMap<Long, EpisodeBadge>()
+        for ((id, badge) in c.badges) {
+            if (badge != null && badge.label() != null) {
+                map[id] = badge
+            }
+        }
+        _badges.value = map
     }
 
-    private fun collectPage(chatId: Long, fromMessageId: Long, acc: LinkedHashMap<String, Acc>, pageCount: Int) {
+    private fun collectPage(chatId: Long, fromMessageId: Long, c: Collected, pageCount: Int) {
         if (pageCount >= 20) {
-            finish(acc)
+            finish(c)
             return
         }
         val query = TdApi.GetChatHistory()
@@ -103,23 +177,22 @@ object SeriesRepository {
 
         TelegramAuth.request(query) { r ->
             if (r !is TdApi.Messages || r.messages.isNullOrEmpty()) {
-                finish(acc)
+                finish(c)
                 return@request
             }
             for (m in r.messages) {
-                absorb(m, acc)
+                absorb(m, c)
             }
             val last = r.messages.last()
             if (last.id == fromMessageId) {
-                finish(acc)
+                finish(c)
             } else {
-                collectPage(chatId, last.id, acc, pageCount + 1)
+                collectPage(chatId, last.id, c, pageCount + 1)
             }
         }
     }
 
-    // Messages arrive newest first, so the first value seen for a field wins.
-    private fun absorb(m: TdApi.Message, acc: LinkedHashMap<String, Acc>) {
+    private fun absorb(m: TdApi.Message, c: Collected) {
         val content = m.content
         val text: String
         var photoId = 0
@@ -137,16 +210,54 @@ object SeriesRepository {
         try {
             val obj = JSONObject(text)
             val type = obj.optString("type", "")
+
+            if (type == "home" && content is TdApi.MessageText) {
+                if (c.featured == null && obj.has("featured")) {
+                    val arr = obj.getJSONArray("featured")
+                    val list = ArrayList<String>()
+                    for (i in 0 until arr.length()) {
+                        list.add(arr.getString(i))
+                    }
+                    c.featured = list
+                }
+                if (c.latest == null && obj.has("latest")) {
+                    val arr = obj.getJSONArray("latest")
+                    val list = ArrayList<Long>()
+                    for (i in 0 until arr.length()) {
+                        list.add(arr.getLong(i))
+                    }
+                    c.latest = list
+                }
+                return
+            }
+
+            if (type == "badge" && content is TdApi.MessageText) {
+                val id = obj.optLong("id", 0L)
+                if (id != 0L && !c.badges.containsKey(id)) {
+                    if (obj.optBoolean("clear", false)) {
+                        c.badges[id] = null
+                    } else {
+                        val s = if (obj.has("s") && !obj.isNull("s")) obj.getInt("s") else null
+                        val e = if (obj.has("e") && !obj.isNull("e")) obj.getInt("e") else null
+                        c.badges[id] = EpisodeBadge(s, e)
+                    }
+                }
+                return
+            }
+
             val sid = obj.optString("sid", "")
             if (sid.isEmpty()) return
             if (type == "series" && content is TdApi.MessageText) {
-                val a = acc.getOrPut(sid) { Acc() }
+                val a = c.groups.getOrPut(sid) { Acc() }
                 if (!a.seen) {
                     a.seen = true
                     a.deleted = obj.optBoolean("deleted", false)
                 }
                 if (a.title == null && obj.has("title")) {
                     a.title = obj.optString("title")
+                }
+                if (a.kind == null && obj.has("kind")) {
+                    a.kind = obj.optString("kind")
                 }
                 if (a.eps == null && obj.has("eps")) {
                     val arr = obj.getJSONArray("eps")
@@ -157,13 +268,13 @@ object SeriesRepository {
                     a.eps = list
                 }
             } else if (type == "cover" && photoId != 0) {
-                val a = acc.getOrPut(sid) { Acc() }
+                val a = c.groups.getOrPut(sid) { Acc() }
                 if (a.cover == 0) {
                     a.cover = photoId
                 }
             }
         } catch (t: Throwable) {
-            // not a series message, ignore
+            // not one of our messages, ignore
         }
     }
 }
