@@ -1,0 +1,551 @@
+name: Phase C1 Part 1 (group kinds, home data, poster image, admin tools card)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check earlier phases were run
+        run: |
+          grep -q "fun Modifier.pressableCard" app/src/main/java/com/tgmedia/app/ui/components/TouchFeel.kt || { echo "ERROR: run Phase UI-B2 first"; exit 1; }
+          grep -q "fun Modifier.rubberBand" app/src/main/java/com/tgmedia/app/ui/components/RubberBand.kt || { echo "ERROR: run Phase UI-B2 first"; exit 1; }
+          if [ ! -f app/src/admin/java/com/tgmedia/app/config/AdminGroupActions.kt ]; then echo "ERROR: run the group phases first"; exit 1; fi
+
+      - name: Write data layer, poster image and admin tools card
+        run: |
+          cat > app/src/main/java/com/tgmedia/app/series/SeriesRepository.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.series
+
+          import com.tgmedia.app.BuildConfig
+          import com.tgmedia.app.telegram.TelegramAuth
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import org.drinkless.tdlib.TdApi
+          import org.json.JSONObject
+
+          /** What a group is: a series, a movie or a fan dub. The admin chooses. */
+          object GroupKind {
+              const val SERIES = "series"
+              const val MOVIE = "movie"
+              const val FANDUB = "fandub"
+
+              fun normalize(raw: String?): String = when (raw) {
+                  MOVIE -> MOVIE
+                  FANDUB -> FANDUB
+                  else -> SERIES
+              }
+          }
+
+          data class SeriesGroup(
+              val id: String,
+              val title: String,
+              val coverFileId: Int,
+              val episodeIds: List<Long>,
+              val kind: String = GroupKind.SERIES
+          )
+
+          /** Season and episode numbers the admin typed for one video. Either or both may be missing. */
+          data class EpisodeBadge(val season: Int?, val episode: Int?) {
+              /** "S1 E6", "E6", "S2", or null when there is nothing to show. */
+              fun label(): String? {
+                  val s = season
+                  val e = episode
+                  return when {
+                      s != null && e != null -> "S" + s + " E" + e
+                      e != null -> "E" + e
+                      s != null -> "S" + s
+                      else -> null
+                  }
+              }
+          }
+
+          /** What the admin picked for Home. A null list means the admin has not chosen yet. */
+          data class HomeConfig(
+              val featured: List<String>?,
+              val latest: List<Long>?
+          )
+
+          // Admin picks videos here before creating a group.
+          object GroupSelection {
+              private val _active = MutableStateFlow(false)
+              val active: StateFlow<Boolean> = _active.asStateFlow()
+
+              private val _selected = MutableStateFlow<List<Long>>(emptyList())
+              val selected: StateFlow<List<Long>> = _selected.asStateFlow()
+
+              fun start() {
+                  _selected.value = emptyList()
+                  _active.value = true
+              }
+
+              fun cancel() {
+                  _active.value = false
+                  _selected.value = emptyList()
+              }
+
+              fun toggle(id: Long) {
+                  val cur = _selected.value
+                  _selected.value = if (cur.contains(id)) cur - id else cur + id
+              }
+          }
+
+          // Reads everything the admin saved in the public config channel. All of it is plain text messages:
+          //   group:   {"type":"series","sid":"abc","title":"Name","kind":"movie","eps":[1,2,3]}  ("deleted":true removes it)
+          //   cover:   photo message with caption {"type":"cover","sid":"abc"}
+          //   home:    {"type":"home","featured":["abc","def"],"latest":[11,22,33]}
+          //   badge:   {"type":"badge","id":11,"s":1,"e":6}  ("clear":true removes it)
+          // Messages arrive newest first, so the first value seen for a field wins.
+          object SeriesRepository {
+              private val _series = MutableStateFlow<List<SeriesGroup>>(emptyList())
+              val series: StateFlow<List<SeriesGroup>> = _series.asStateFlow()
+
+              private val _home = MutableStateFlow(HomeConfig(null, null))
+              val home: StateFlow<HomeConfig> = _home.asStateFlow()
+
+              private val _badges = MutableStateFlow<Map<Long, EpisodeBadge>>(emptyMap())
+              val badges: StateFlow<Map<Long, EpisodeBadge>> = _badges.asStateFlow()
+
+              private class Acc {
+                  var seen = false
+                  var deleted = false
+                  var title: String? = null
+                  var eps: List<Long>? = null
+                  var cover = 0
+                  var kind: String? = null
+              }
+
+              private class Collected {
+                  val groups = LinkedHashMap<String, Acc>()
+                  var featured: List<String>? = null
+                  var latest: List<Long>? = null
+                  val badges = HashMap<Long, EpisodeBadge?>()
+              }
+
+              fun refresh() {
+                  val username = BuildConfig.TG_CONFIG_CHANNEL_USERNAME.trim().removePrefix("@")
+                  if (username.isEmpty()) return
+                  TelegramAuth.request(TdApi.SearchPublicChat(username)) { r ->
+                      if (r is TdApi.Chat) {
+                          collectPage(r.id, 0L, Collected(), 0)
+                      }
+                  }
+              }
+
+              fun upsertLocal(group: SeriesGroup) {
+                  val cur = _series.value
+                  _series.value = if (cur.any { it.id == group.id }) {
+                      cur.map { if (it.id == group.id) group else it }
+                  } else {
+                      listOf(group) + cur
+                  }
+              }
+
+              fun removeLocal(id: String) {
+                  _series.value = _series.value.filter { it.id != id }
+              }
+
+              fun setHomeLocal(config: HomeConfig) {
+                  _home.value = config
+              }
+
+              fun setBadgeLocal(id: Long, badge: EpisodeBadge?) {
+                  val cur = HashMap(_badges.value)
+                  if (badge == null || badge.label() == null) {
+                      cur.remove(id)
+                  } else {
+                      cur[id] = badge
+                  }
+                  _badges.value = cur
+              }
+
+              private fun finish(c: Collected) {
+                  val result = ArrayList<SeriesGroup>()
+                  for ((sid, a) in c.groups) {
+                      val t = a.title
+                      val eps = a.eps
+                      if (a.seen && !a.deleted && !t.isNullOrBlank() && !eps.isNullOrEmpty()) {
+                          result.add(SeriesGroup(sid, t, a.cover, eps, GroupKind.normalize(a.kind)))
+                      }
+                  }
+                  _series.value = result
+                  _home.value = HomeConfig(c.featured, c.latest)
+                  val map = HashMap<Long, EpisodeBadge>()
+                  for ((id, badge) in c.badges) {
+                      if (badge != null && badge.label() != null) {
+                          map[id] = badge
+                      }
+                  }
+                  _badges.value = map
+              }
+
+              private fun collectPage(chatId: Long, fromMessageId: Long, c: Collected, pageCount: Int) {
+                  if (pageCount >= 20) {
+                      finish(c)
+                      return
+                  }
+                  val query = TdApi.GetChatHistory()
+                  query.chatId = chatId
+                  query.fromMessageId = fromMessageId
+                  query.offset = 0
+                  query.limit = 100
+                  query.onlyLocal = false
+
+                  TelegramAuth.request(query) { r ->
+                      if (r !is TdApi.Messages || r.messages.isNullOrEmpty()) {
+                          finish(c)
+                          return@request
+                      }
+                      for (m in r.messages) {
+                          absorb(m, c)
+                      }
+                      val last = r.messages.last()
+                      if (last.id == fromMessageId) {
+                          finish(c)
+                      } else {
+                          collectPage(chatId, last.id, c, pageCount + 1)
+                      }
+                  }
+              }
+
+              private fun absorb(m: TdApi.Message, c: Collected) {
+                  val content = m.content
+                  val text: String
+                  var photoId = 0
+                  when (content) {
+                      is TdApi.MessageText -> {
+                          text = content.text?.text ?: return
+                      }
+                      is TdApi.MessagePhoto -> {
+                          text = content.caption?.text ?: return
+                          val best = content.photo?.sizes?.maxByOrNull { it.width.toLong() * it.height.toLong() }
+                          photoId = best?.photo?.id ?: 0
+                      }
+                      else -> return
+                  }
+                  try {
+                      val obj = JSONObject(text)
+                      val type = obj.optString("type", "")
+
+                      if (type == "home" && content is TdApi.MessageText) {
+                          if (c.featured == null && obj.has("featured")) {
+                              val arr = obj.getJSONArray("featured")
+                              val list = ArrayList<String>()
+                              for (i in 0 until arr.length()) {
+                                  list.add(arr.getString(i))
+                              }
+                              c.featured = list
+                          }
+                          if (c.latest == null && obj.has("latest")) {
+                              val arr = obj.getJSONArray("latest")
+                              val list = ArrayList<Long>()
+                              for (i in 0 until arr.length()) {
+                                  list.add(arr.getLong(i))
+                              }
+                              c.latest = list
+                          }
+                          return
+                      }
+
+                      if (type == "badge" && content is TdApi.MessageText) {
+                          val id = obj.optLong("id", 0L)
+                          if (id != 0L && !c.badges.containsKey(id)) {
+                              if (obj.optBoolean("clear", false)) {
+                                  c.badges[id] = null
+                              } else {
+                                  val s = if (obj.has("s") && !obj.isNull("s")) obj.getInt("s") else null
+                                  val e = if (obj.has("e") && !obj.isNull("e")) obj.getInt("e") else null
+                                  c.badges[id] = EpisodeBadge(s, e)
+                              }
+                          }
+                          return
+                      }
+
+                      val sid = obj.optString("sid", "")
+                      if (sid.isEmpty()) return
+                      if (type == "series" && content is TdApi.MessageText) {
+                          val a = c.groups.getOrPut(sid) { Acc() }
+                          if (!a.seen) {
+                              a.seen = true
+                              a.deleted = obj.optBoolean("deleted", false)
+                          }
+                          if (a.title == null && obj.has("title")) {
+                              a.title = obj.optString("title")
+                          }
+                          if (a.kind == null && obj.has("kind")) {
+                              a.kind = obj.optString("kind")
+                          }
+                          if (a.eps == null && obj.has("eps")) {
+                              val arr = obj.getJSONArray("eps")
+                              val list = ArrayList<Long>()
+                              for (i in 0 until arr.length()) {
+                                  list.add(arr.getLong(i))
+                              }
+                              a.eps = list
+                          }
+                      } else if (type == "cover" && photoId != 0) {
+                          val a = c.groups.getOrPut(sid) { Acc() }
+                          if (a.cover == 0) {
+                              a.cover = photoId
+                          }
+                      }
+                  } catch (t: Throwable) {
+                      // not one of our messages, ignore
+                  }
+              }
+          }
+          KOTLIN_EOF
+
+          cat > app/src/main/java/com/tgmedia/app/ui/components/PosterImage.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.ui.components
+
+          import android.graphics.Bitmap
+          import android.graphics.BitmapFactory
+          import android.util.LruCache
+          import androidx.compose.foundation.Image
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material3.MaterialTheme
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.asImageBitmap
+          import androidx.compose.ui.layout.ContentScale
+          import androidx.compose.ui.unit.Dp
+          import androidx.compose.ui.unit.dp
+          import com.tgmedia.app.telegram.TdFileStateRegistry
+          import com.tgmedia.app.telegram.TelegramAuth
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.sync.Semaphore
+          import kotlinx.coroutines.sync.withPermit
+          import kotlinx.coroutines.withContext
+          import org.drinkless.tdlib.TdApi
+
+          private object PosterCache {
+              val bitmaps = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+                  override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+              }
+              val gate = Semaphore(3)
+          }
+
+          private fun decodePosterFile(path: String, reqPx: Int): Bitmap? {
+              val bounds = BitmapFactory.Options()
+              bounds.inJustDecodeBounds = true
+              BitmapFactory.decodeFile(path, bounds)
+              var sample = 1
+              if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                  while (bounds.outWidth / (sample * 2) >= reqPx && bounds.outHeight / (sample * 2) >= reqPx) {
+                      sample *= 2
+                  }
+              }
+              val opts = BitmapFactory.Options()
+              opts.inSampleSize = sample
+              return runCatching { BitmapFactory.decodeFile(path, opts) }.getOrNull()
+          }
+
+          private fun decodePosterBytes(bytes: ByteArray): Bitmap? =
+              runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+
+          /**
+           * A larger picture for hero banners, posters and cards. Shows the tiny preview first, then the
+           * real image once it has been downloaded. The caller sets the size through the modifier.
+           */
+          @Composable
+          fun PosterImage(
+              miniThumbnail: ByteArray?,
+              fileId: Int,
+              modifier: Modifier = Modifier,
+              targetPx: Int = 480,
+              corner: Dp = 0.dp,
+              contentScale: ContentScale = ContentScale.Crop
+          ) {
+              val key = fileId.toString() + "@" + targetPx
+              var bitmap by remember(key) { mutableStateOf<Bitmap?>(if (fileId != 0) PosterCache.bitmaps.get(key) else null) }
+              var preview by remember(miniThumbnail) { mutableStateOf<Bitmap?>(null) }
+
+              LaunchedEffect(key, miniThumbnail) {
+                  if (bitmap != null) return@LaunchedEffect
+                  if (preview == null && miniThumbnail != null) {
+                      preview = withContext(Dispatchers.IO) { decodePosterBytes(miniThumbnail) }
+                  }
+                  if (fileId != 0) {
+                      PosterCache.gate.withPermit {
+                          TelegramAuth.request(TdApi.DownloadFile(fileId, 1, 0, 0, false)) { r ->
+                              if (r is TdApi.File) TdFileStateRegistry.update(r)
+                          }
+                          val path = TdFileStateRegistry.waitForPath(fileId, 15000)
+                          if (path != null) {
+                              val full = withContext(Dispatchers.IO) { decodePosterFile(path, targetPx) }
+                              if (full != null) {
+                                  PosterCache.bitmaps.put(key, full)
+                                  bitmap = full
+                              }
+                          }
+                      }
+                  }
+              }
+
+              Box(
+                  modifier = modifier
+                      .clip(RoundedCornerShape(corner))
+                      .background(MaterialTheme.colorScheme.surfaceVariant)
+              ) {
+                  val shown = bitmap ?: preview
+                  if (shown != null) {
+                      Image(
+                          bitmap = shown.asImageBitmap(),
+                          contentDescription = null,
+                          contentScale = contentScale,
+                          modifier = Modifier.fillMaxSize()
+                      )
+                  }
+              }
+          }
+
+          /** A tile in a sideways list: shrinks and springs back, but never takes sideways drags. */
+          @Composable
+          fun Modifier.pressableTile(enabled: Boolean = true, onClick: () -> Unit): Modifier =
+              this.touchFeel(
+                  surface = Modifier,
+                  kind = TouchKind.Tile,
+                  glowKey = null,
+                  enabled = enabled,
+                  tap = onClick
+              )
+          KOTLIN_EOF
+
+          cat > app/src/admin/java/com/tgmedia/app/config/AdminToolsCard.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.config
+
+          import androidx.compose.foundation.layout.Column
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.Spacer
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.collectAsState
+          import androidx.compose.runtime.getValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import com.tgmedia.app.ui.components.GlassCard
+          import com.tgmedia.app.ui.components.pressable
+          import com.tgmedia.app.ui.theme.LocalAppLook
+
+          /** Shown on the Me screen, only for the admin. */
+          @Composable
+          fun AdminToolsCard(onOpenVideos: () -> Unit, onOpenFinder: () -> Unit) {
+              val isAdmin by AdminChecker.isAdmin.collectAsState()
+              if (!isAdmin) return
+              val look = LocalAppLook.current
+
+              GlassCard(modifier = Modifier.fillMaxWidth()) {
+                  Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                      Text("Admin tools", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                      Spacer(Modifier.height(4.dp))
+                      ToolRow("All videos (create groups)", onOpenVideos)
+                      ToolRow("Config channel finder", onOpenFinder)
+                  }
+              }
+          }
+
+          @Composable
+          private fun ToolRow(label: String, onClick: () -> Unit) {
+              val look = LocalAppLook.current
+              Row(
+                  modifier = Modifier
+                      .fillMaxWidth()
+                      .pressable(onClick = onClick)
+                      .padding(vertical = 12.dp),
+                  verticalAlignment = Alignment.CenterVertically
+              ) {
+                  Text(label, color = look.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                  Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = look.textSecondary)
+              }
+          }
+          KOTLIN_EOF
+
+          cat > app/src/standard/java/com/tgmedia/app/config/AdminToolsCard.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.config
+
+          import androidx.compose.runtime.Composable
+
+          // Standard build: no admin tools.
+          @Composable
+          fun AdminToolsCard(onOpenVideos: () -> Unit, onOpenFinder: () -> Unit) {
+          }
+          KOTLIN_EOF
+
+      - name: Patch touch engine (safe to run again)
+        run: |
+          cat > /tmp/patch_c1_touch.py <<'PY_EOF'
+          import sys
+
+          PATH = "app/src/main/java/com/tgmedia/app/ui/components/TouchFeel.kt"
+
+          with open(PATH, "r", encoding="utf-8") as f:
+              src = f.read()
+
+          if "TouchKind.Tile" in src and "childConsumed" in src:
+              print("TouchFeel already patched")
+              sys.exit(0)
+
+          pairs = [
+              ("enum class TouchKind { Card, Row, TopBar, Button }",
+               "enum class TouchKind { Card, Row, TopBar, Button, Tile }"),
+              ("val jelly = kind == TouchKind.Card && bounceOn",
+               "val jelly = (kind == TouchKind.Card || kind == TouchKind.Tile) && bounceOn"),
+              ("val dragCapable = kind != TouchKind.Button\n",
+               "val dragCapable = kind != TouchKind.Button && kind != TouchKind.Tile\n"),
+              ("            var upSeen = false\n",
+               "            var upSeen = false\n            var childConsumed = false\n"),
+              ("                    if (!change.pressed) {\n                        upSeen = true\n",
+               "                    if (!change.pressed) {\n                        if (change.isConsumed) {\n                            childConsumed = true\n                        }\n                        upSeen = true\n"),
+              ("            if (dragCapable && upSeen && !dragging && !scrollIntent) {\n",
+               "            if (dragCapable && upSeen && !dragging && !scrollIntent && !childConsumed) {\n"),
+          ]
+          for old, new in pairs:
+              n = src.count(old)
+              if n != 1:
+                  print("ERROR: expected exactly 1 match in TouchFeel.kt but found " + str(n) + " for:\n" + old)
+                  sys.exit(1)
+              src = src.replace(old, new)
+
+          with open(PATH, "w", encoding="utf-8") as f:
+              f.write(src)
+          print("patched " + PATH)
+          PY_EOF
+          python3 /tmp/patch_c1_touch.py
+          grep -q "TouchKind.Tile" app/src/main/java/com/tgmedia/app/ui/components/TouchFeel.kt || { echo "ERROR: TouchFeel not patched"; exit 1; }
+          grep -q "childConsumed" app/src/main/java/com/tgmedia/app/ui/components/TouchFeel.kt || { echo "ERROR: TouchFeel not patched"; exit 1; }
+          grep -q "object GroupKind" app/src/main/java/com/tgmedia/app/series/SeriesRepository.kt || { echo "ERROR: SeriesRepository not written"; exit 1; }
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Phase C1 part 1: group kinds, home data, poster image, admin tools card"
+          git push
