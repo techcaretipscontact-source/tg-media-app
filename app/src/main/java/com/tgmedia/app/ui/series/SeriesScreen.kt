@@ -1,6 +1,5 @@
 package com.tgmedia.app.ui.series
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,17 +30,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tgmedia.app.config.AdminEditAction
-import com.tgmedia.app.ui.components.pressable
-import com.tgmedia.app.ui.components.pressableCard
-import com.tgmedia.app.ui.components.rubberBand
 import com.tgmedia.app.config.AdminSeriesActions
 import com.tgmedia.app.config.ConfigRepository
 import com.tgmedia.app.config.MediaOverride
+import com.tgmedia.app.series.EpisodeBadge
+import com.tgmedia.app.series.GroupKind
 import com.tgmedia.app.series.SeriesGroup
 import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.telegram.ChannelRepository
 import com.tgmedia.app.telegram.MediaItem
 import com.tgmedia.app.ui.channel.ThumbnailImage
+import com.tgmedia.app.ui.components.pressable
+import com.tgmedia.app.ui.components.pressableCard
+import com.tgmedia.app.ui.components.rubberBand
 
 @Composable
 fun SeriesCard(series: SeriesGroup, onClick: () -> Unit) {
@@ -72,7 +73,7 @@ fun SeriesCard(series: SeriesGroup, onClick: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "SERIES | " + series.episodeIds.size + " episodes",
+                    kindLabel(series) + " | " + series.episodeIds.size + " episodes",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -83,15 +84,23 @@ fun SeriesCard(series: SeriesGroup, onClick: () -> Unit) {
     }
 }
 
+private fun kindLabel(series: SeriesGroup): String = when (series.kind) {
+    GroupKind.MOVIE -> "MOVIE"
+    GroupKind.FANDUB -> "FANDUB"
+    else -> "SERIES"
+}
+
 @Composable
 fun SeriesScreen(
     seriesId: String,
     onBack: () -> Unit,
     onPlayEpisodes: (items: List<MediaItem>, startIndex: Int) -> Unit,
+    onSaveOffline: (fileId: Int, sizeBytes: Long, title: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val allSeries by SeriesRepository.series.collectAsState()
     val overrides by ConfigRepository.overrides.collectAsState()
+    val badges by SeriesRepository.badges.collectAsState()
     val series = allSeries.firstOrNull { it.id == seriesId }
 
     var episodes by remember(series?.episodeIds) { mutableStateOf<List<MediaItem>?>(null) }
@@ -135,7 +144,7 @@ fun SeriesScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            series.episodeIds.size.toString() + " episodes",
+                            kindLabel(series) + " | " + series.episodeIds.size + " episodes",
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f)
                         )
@@ -154,13 +163,20 @@ fun SeriesScreen(
                     }
                 } else {
                     itemsIndexed(list, key = { _, ep -> ep.messageId }) { index, item ->
-                        EpisodeRow(index, item, overrides[item.messageId]) {
-                            val playable = list.filter { it.isVideo && it.videoFileId != 0 }
-                            val pos = playable.indexOfFirst { it.messageId == item.messageId }
-                            if (pos >= 0) {
-                                onPlayEpisodes(playable, pos)
-                            }
-                        }
+                        EpisodeRow(
+                            index = index,
+                            item = item,
+                            ov = overrides[item.messageId],
+                            badge = badges[item.messageId],
+                            onClick = {
+                                val playable = list.filter { it.isVideo && it.videoFileId != 0 }
+                                val pos = playable.indexOfFirst { it.messageId == item.messageId }
+                                if (pos >= 0) {
+                                    onPlayEpisodes(playable, pos)
+                                }
+                            },
+                            onSave = onSaveOffline
+                        )
                     }
                 }
             }
@@ -169,9 +185,17 @@ fun SeriesScreen(
 }
 
 @Composable
-private fun EpisodeRow(index: Int, item: MediaItem, ov: MediaOverride?, onClick: () -> Unit) {
+private fun EpisodeRow(
+    index: Int,
+    item: MediaItem,
+    ov: MediaOverride?,
+    badge: EpisodeBadge?,
+    onClick: () -> Unit,
+    onSave: (fileId: Int, sizeBytes: Long, title: String) -> Unit
+) {
     val title = ov?.title?.takeIf { it.isNotBlank() } ?: item.caption
     val customThumb = ov?.thumbnailFileId ?: 0
+    val label = badge?.label() ?: ("EP " + (index + 1))
     Card(modifier = Modifier.fillMaxWidth().pressableCard(onClick = onClick)) {
         Row(modifier = Modifier.padding(12.dp)) {
             ThumbnailImage(
@@ -181,7 +205,7 @@ private fun EpisodeRow(index: Int, item: MediaItem, ov: MediaOverride?, onClick:
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    "EP " + (index + 1) + " | " + formatDuration(item.durationSec),
+                    label + " | " + formatDuration(item.durationSec),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -192,6 +216,16 @@ private fun EpisodeRow(index: Int, item: MediaItem, ov: MediaOverride?, onClick:
                     overflow = TextOverflow.Ellipsis
                 )
                 AdminEditAction(messageId = item.messageId, currentTitle = title)
+                if (item.isVideo && item.videoFileId != 0) {
+                    Text(
+                        "Save offline",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .pressable { onSave(item.videoFileId, item.sizeBytes, title.ifBlank { "Video" }) }
+                            .padding(vertical = 10.dp)
+                    )
+                }
             }
         }
     }
