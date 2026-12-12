@@ -35,9 +35,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.tgmedia.app.series.GroupKind
 import com.tgmedia.app.series.GroupSelection
 import com.tgmedia.app.series.SeriesGroup
 import com.tgmedia.app.series.SeriesRepository
+import com.tgmedia.app.ui.components.SegmentedControl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
@@ -88,6 +90,7 @@ fun AdminGroupBar() {
         GroupDialog(
             sid = null,
             initialTitle = "",
+            initialKind = GroupKind.SERIES,
             episodeIds = selected,
             existingCoverFileId = 0,
             onDismiss = { dialog = false },
@@ -116,6 +119,7 @@ fun AdminSeriesActions(series: SeriesGroup, onDeleted: () -> Unit) {
         GroupDialog(
             sid = series.id,
             initialTitle = series.title,
+            initialKind = series.kind,
             episodeIds = series.episodeIds,
             existingCoverFileId = series.coverFileId,
             onDismiss = { open = false },
@@ -132,6 +136,7 @@ fun AdminSeriesActions(series: SeriesGroup, onDeleted: () -> Unit) {
 private fun GroupDialog(
     sid: String?,
     initialTitle: String,
+    initialKind: String,
     episodeIds: List<Long>,
     existingCoverFileId: Int,
     onDismiss: () -> Unit,
@@ -142,6 +147,7 @@ private fun GroupDialog(
     val scope = rememberCoroutineScope()
 
     var title by remember { mutableStateOf(initialTitle) }
+    var kind by remember { mutableStateOf(GroupKind.normalize(initialKind)) }
     var coverPath by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -174,11 +180,11 @@ private fun GroupDialog(
         saving = true
         error = null
         val finalSid = sid ?: java.lang.Long.toString(System.currentTimeMillis(), 36)
-        SeriesAdmin.save(finalSid, t, episodeIds, coverPath) { ok, err ->
+        SeriesAdmin.save(finalSid, t, kind, episodeIds, coverPath) { ok, err ->
             scope.launch {
                 saving = false
                 if (ok) {
-                    SeriesRepository.upsertLocal(SeriesGroup(finalSid, t, existingCoverFileId, episodeIds))
+                    SeriesRepository.upsertLocal(SeriesGroup(finalSid, t, existingCoverFileId, episodeIds, kind))
                     SeriesAdmin.refreshLater()
                     onSaved()
                 } else {
@@ -218,6 +224,23 @@ private fun GroupDialog(
                     label = { Text("Group name") },
                     enabled = !saving,
                     modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                SegmentedControl(
+                    options = listOf("Series", "Movie", "FanDub"),
+                    selectedIndex = when (kind) {
+                        GroupKind.MOVIE -> 1
+                        GroupKind.FANDUB -> 2
+                        else -> 0
+                    },
+                    onSelect = { i ->
+                        kind = when (i) {
+                            1 -> GroupKind.MOVIE
+                            2 -> GroupKind.FANDUB
+                            else -> GroupKind.SERIES
+                        }
+                    },
+                    enabled = !saving
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(episodeIds.size.toString() + " episodes", style = MaterialTheme.typography.bodySmall)
@@ -276,6 +299,7 @@ object SeriesAdmin {
     fun save(
         sid: String,
         title: String,
+        kind: String,
         episodeIds: List<Long>,
         coverPath: String?,
         onDone: (Boolean, String?) -> Unit
@@ -284,6 +308,7 @@ object SeriesAdmin {
         json.put("type", "series")
         json.put("sid", sid)
         json.put("title", title)
+        json.put("kind", kind)
         json.put("eps", JSONArray(episodeIds))
         val text = json.toString()
 
