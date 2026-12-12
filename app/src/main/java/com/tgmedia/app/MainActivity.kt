@@ -35,6 +35,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tgmedia.app.config.AdminChecker
+import com.tgmedia.app.config.AdminFeaturedEditor
+import com.tgmedia.app.config.AdminLatestEditor
 import com.tgmedia.app.config.ConfigRepository
 import com.tgmedia.app.series.SeriesGroup
 import com.tgmedia.app.series.SeriesRepository
@@ -81,6 +83,8 @@ sealed class Screen {
     data object Appearance : Screen()
     data object Search : Screen()
     data object AdminVideos : Screen()
+    data object EditFeatured : Screen()
+    data object EditLatest : Screen()
 }
 
 private fun Screen.isPlayer(): Boolean =
@@ -110,6 +114,8 @@ private fun Screen.backTarget(): Screen? = when (this) {
     is Screen.Appearance -> Screen.Me
     is Screen.Search -> Screen.Home
     is Screen.AdminVideos -> Screen.Me
+    is Screen.EditFeatured -> Screen.Home
+    is Screen.EditLatest -> Screen.Home
 }
 
 /** Room kept at the bottom so content is not hidden behind the floating tab bar. Home does it itself. */
@@ -199,6 +205,8 @@ class MainActivity : ComponentActivity() {
                                         onOpenSearch = { screen = Screen.Search },
                                         onOpenSeries = { id -> screen = Screen.Series(id) },
                                         onPlayGroup = { group, startId -> playGroup(group, startId, Screen.Home) },
+                                        onEditFeatured = { screen = Screen.EditFeatured },
+                                        onEditLatest = { screen = Screen.EditLatest },
                                         modifier = bottom
                                     )
                                     is Screen.Search -> SearchScreen(
@@ -260,6 +268,14 @@ class MainActivity : ComponentActivity() {
                                     )
                                     is Screen.Appearance -> AppearanceScreen(
                                         onBack = { screen = Screen.Me },
+                                        modifier = bottom
+                                    )
+                                    is Screen.EditFeatured -> AdminFeaturedEditor(
+                                        onBack = { screen = Screen.Home },
+                                        modifier = bottom
+                                    )
+                                    is Screen.EditLatest -> AdminLatestEditor(
+                                        onBack = { screen = Screen.Home },
                                         modifier = bottom
                                     )
                                     is Screen.AdminVideos -> ChannelScreen(

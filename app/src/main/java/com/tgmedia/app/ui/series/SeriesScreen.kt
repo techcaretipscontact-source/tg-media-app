@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.tgmedia.app.config.AdminBadgeButton
 import com.tgmedia.app.config.AdminEditAction
 import com.tgmedia.app.config.AdminSeriesActions
 import com.tgmedia.app.config.ConfigRepository
@@ -216,6 +217,7 @@ private fun EpisodeRow(
                     overflow = TextOverflow.Ellipsis
                 )
                 AdminEditAction(messageId = item.messageId, currentTitle = title)
+                AdminBadgeButton(messageId = item.messageId, badge = badge)
                 if (item.isVideo && item.videoFileId != 0) {
                     Text(
                         "Save offline",

@@ -2,6 +2,7 @@ package com.tgmedia.app.ui.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +34,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tgmedia.app.config.AdminChecker
+import com.tgmedia.app.config.AdminHomeEditButton
 import com.tgmedia.app.config.ConfigRepository
 import com.tgmedia.app.series.GroupKind
 import com.tgmedia.app.series.SeriesGroup
@@ -60,13 +63,16 @@ fun HomeScreen(
     onOpenSearch: () -> Unit,
     onOpenSeries: (String) -> Unit,
     onPlayGroup: (group: SeriesGroup, startMessageId: Long?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onEditFeatured: () -> Unit = {},
+    onEditLatest: () -> Unit = {}
 ) {
     val look = LocalAppLook.current
     val state by ChannelRepository.state.collectAsState()
     val series by SeriesRepository.series.collectAsState()
     val home by SeriesRepository.home.collectAsState()
     val badges by SeriesRepository.badges.collectAsState()
+    val isAdmin by AdminChecker.isAdmin.collectAsState()
     var category by remember { mutableStateOf(0) }
     var activeIndex by remember { mutableStateOf(0) }
     var configuredLatest by remember { mutableStateOf<List<MediaItem>?>(null) }
@@ -175,21 +181,44 @@ fun HomeScreen(
                             }
                         }
                     }
-                    if (featured.isNotEmpty()) {
+                    if (featured.isNotEmpty() || isAdmin) {
                         item(key = "featured") {
-                            FeaturedStrip(
-                                items = featured,
-                                resetKey = category,
-                                onActiveChange = { activeIndex = it },
-                                onOpen = openGroup,
-                                onPlay = { g -> onPlayGroup(g, null) }
-                            )
+                            Column {
+                                if (isAdmin) {
+                                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                                        AdminHomeEditButton("Edit featured", onEditFeatured)
+                                    }
+                                }
+                                if (featured.isNotEmpty()) {
+                                    FeaturedStrip(
+                                        items = featured,
+                                        resetKey = category,
+                                        onActiveChange = { activeIndex = it },
+                                        onOpen = openGroup,
+                                        onPlay = { g -> onPlayGroup(g, null) }
+                                    )
+                                }
+                            }
                         }
                     }
-                    if (showLatest && latestEntries.isNotEmpty()) {
-                        item(key = "latestTitle") { SectionTitle("Latest episodes") }
+                    if (showLatest && (latestEntries.isNotEmpty() || isAdmin)) {
+                        item(key = "latestTitle") {
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Box(modifier = Modifier.weight(1f)) { SectionTitle("Latest episodes") }
+                                AdminHomeEditButton("Edit", onEditLatest)
+                            }
+                        }
                         item(key = "latest") {
-                            LatestRow(latestEntries) { entry -> onPlayGroup(entry.group, entry.item.messageId) }
+                            if (latestEntries.isNotEmpty()) {
+                                LatestRow(latestEntries) { entry -> onPlayGroup(entry.group, entry.item.messageId) }
+                            } else {
+                                Text(
+                                    "No episodes chosen yet. Tap Edit to choose.",
+                                    color = look.textSecondary,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(horizontal = 20.dp)
+                                )
+                            }
                         }
                     }
                     if (showNewSeries && newSeries.isNotEmpty()) {
@@ -238,7 +267,7 @@ private fun CenterBox(content: @Composable () -> Unit) {
 @Composable
 private fun MessageWithRetry(message: String, onRetry: () -> Unit) {
     val look = LocalAppLook.current
-    androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(message, color = look.text, textAlign = TextAlign.Center)
         Spacer(Modifier.height(12.dp))
         Text(
