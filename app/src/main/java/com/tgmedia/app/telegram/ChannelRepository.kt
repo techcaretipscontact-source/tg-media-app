@@ -244,7 +244,20 @@ object ChannelRepository {
         }
     }
 
+    private val knownItems = java.util.concurrent.ConcurrentHashMap<Int, MediaItem>()
+
+    /** A video the app has already seen, found by its file id. */
+    fun knownItem(fileId: Int): MediaItem? = knownItems[fileId]
+
     private fun toItem(m: TdApi.Message): MediaItem? {
+        val item = toItemRaw(m)
+        if (item != null && item.videoFileId != 0) {
+            knownItems[item.videoFileId] = item
+        }
+        return item
+    }
+
+    private fun toItemRaw(m: TdApi.Message): MediaItem? {
         val c = m.content
         return when (c) {
             is TdApi.MessageVideo -> MediaItem(
