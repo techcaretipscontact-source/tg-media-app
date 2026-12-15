@@ -1,0 +1,410 @@
+name: Phase E Part 1 (download manager)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check earlier phases were run
+        run: |
+          grep -q "object GroupKind" app/src/main/java/com/tgmedia/app/series/SeriesRepository.kt || { echo "ERROR: run Phase C1 first"; exit 1; }
+          grep -q "fun Modifier.pressableCard" app/src/main/java/com/tgmedia/app/ui/components/TouchFeel.kt || { echo "ERROR: run Phase UI-B2 first"; exit 1; }
+
+      - name: Write download manager
+        run: |
+          mkdir -p app/src/main/java/com/tgmedia/app/downloads
+          cat > app/src/main/java/com/tgmedia/app/downloads/DownloadManager.kt <<'KOTLIN_EOF'
+          package com.tgmedia.app.downloads
+
+          import android.content.Context
+          import android.content.SharedPreferences
+          import android.os.StatFs
+          import com.tgmedia.app.series.SeriesGroup
+          import com.tgmedia.app.series.SeriesRepository
+          import com.tgmedia.app.telegram.ChannelRepository
+          import com.tgmedia.app.telegram.FileUpdates
+          import com.tgmedia.app.telegram.MediaItem
+          import com.tgmedia.app.telegram.TdFileStateRegistry
+          import com.tgmedia.app.telegram.TelegramAuth
+          import kotlinx.coroutines.CoroutineScope
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.SupervisorJob
+          import kotlinx.coroutines.flow.MutableStateFlow
+          import kotlinx.coroutines.flow.StateFlow
+          import kotlinx.coroutines.flow.asStateFlow
+          import kotlinx.coroutines.flow.update
+          import kotlinx.coroutines.launch
+          import org.drinkless.tdlib.TdApi
+          import org.json.JSONArray
+          import org.json.JSONObject
+
+          enum class DownloadState { Running, Paused, Cancelled, Done }
+
+          enum class EnqueueResult { Added, AlreadyQueued, AlreadyDownloaded, Unavailable }
+
+          data class DownloadEntry(
+              val messageId: Long,
+              val fileId: Int,
+              val title: String,
+              val groupId: String?,
+              val groupTitle: String?,
+              val sizeBytes: Long,
+              val durationSec: Int,
+              val thumbFileId: Int,
+              val state: DownloadState,
+              val downloadedBytes: Long
+          ) {
+              val progress: Float
+                  get() = if (sizeBytes > 0L) (downloadedBytes.toFloat() / sizeBytes.toFloat()).coerceIn(0f, 1f) else 0f
+          }
+
+          /** A video that has been saved, shaped like a channel item so the normal player can open it. */
+          fun DownloadEntry.toMediaItem(): MediaItem = MediaItem(
+              messageId = messageId,
+              isVideo = true,
+              caption = title,
+              date = 0,
+              sizeBytes = sizeBytes,
+              durationSec = durationSec,
+              canBeSaved = true,
+              videoFileId = fileId,
+              photoFileId = 0,
+              miniThumbnail = null,
+              thumbnailFileId = thumbFileId
+          )
+
+          /** Key and title of the group a downloaded video belongs to. Single videos get their own key. */
+          fun groupKeyFor(e: DownloadEntry, series: List<SeriesGroup>): Pair<String, String> {
+              val live = if (e.messageId != 0L) series.firstOrNull { it.episodeIds.contains(e.messageId) } else null
+              return when {
+                  live != null -> Pair("g_" + live.id, live.title)
+                  e.groupId != null -> Pair("g_" + e.groupId, e.groupTitle ?: "Group")
+                  else -> Pair("v_" + e.fileId, e.title)
+              }
+          }
+
+          /** Finished downloads of one group, in episode order. */
+          fun groupEntries(key: String, entries: List<DownloadEntry>, series: List<SeriesGroup>): List<DownloadEntry> {
+              val rows = entries.filter { it.state == DownloadState.Done && groupKeyFor(it, series).first == key }
+              val group = if (key.startsWith("g_")) series.firstOrNull { "g_" + it.id == key } else null
+              return if (group != null) {
+                  rows.sortedBy { r ->
+                      val i = group.episodeIds.indexOf(r.messageId)
+                      if (i < 0) Int.MAX_VALUE else i
+                  }
+              } else {
+                  rows
+              }
+          }
+
+          fun formatBytes(bytes: Long): String {
+              val kb = 1024.0
+              val mb = kb * 1024
+              val gb = mb * 1024
+              return when {
+                  bytes >= gb -> String.format("%.1f GB", bytes / gb)
+                  bytes >= mb -> String.format("%.0f MB", bytes / mb)
+                  bytes >= kb -> String.format("%.0f KB", bytes / kb)
+                  else -> bytes.toString() + " B"
+              }
+          }
+
+          /**
+           * Keeps the list of saved videos, starts, pauses and cancels their downloads, and tracks progress.
+           * The list is kept on the phone, so it survives closing the app. A download that was running when
+           * the app closed comes back as paused.
+           */
+          object DownloadManager {
+              private const val PREFS = "tg_downloads"
+
+              private val _entries = MutableStateFlow<List<DownloadEntry>>(emptyList())
+              val entries: StateFlow<List<DownloadEntry>> = _entries.asStateFlow()
+
+              private var prefs: SharedPreferences? = null
+              private var appContext: Context? = null
+              private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+              fun init(context: Context) {
+                  if (prefs != null) return
+                  val app = context.applicationContext
+                  appContext = app
+                  prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                  load()
+                  scope.launch {
+                      FileUpdates.updates.collect { onFileUpdate(it) }
+                  }
+              }
+
+              private fun load() {
+                  val raw = prefs?.getString("entries", null) ?: return
+                  try {
+                      val arr = JSONArray(raw)
+                      val list = ArrayList<DownloadEntry>()
+                      for (i in 0 until arr.length()) {
+                          val o = arr.getJSONObject(i)
+                          var state = runCatching { DownloadState.valueOf(o.optString("state", "Paused")) }
+                              .getOrDefault(DownloadState.Paused)
+                          if (state == DownloadState.Running) {
+                              state = DownloadState.Paused
+                          }
+                          val groupId = o.optString("groupId", "")
+                          val groupTitle = o.optString("groupTitle", "")
+                          list.add(
+                              DownloadEntry(
+                                  messageId = o.optLong("messageId", 0L),
+                                  fileId = o.optInt("fileId", 0),
+                                  title = o.optString("title", "Video"),
+                                  groupId = if (groupId.isEmpty()) null else groupId,
+                                  groupTitle = if (groupTitle.isEmpty()) null else groupTitle,
+                                  sizeBytes = o.optLong("sizeBytes", 0L),
+                                  durationSec = o.optInt("durationSec", 0),
+                                  thumbFileId = o.optInt("thumbFileId", 0),
+                                  state = state,
+                                  downloadedBytes = o.optLong("downloadedBytes", 0L)
+                              )
+                          )
+                      }
+                      _entries.value = list
+                  } catch (t: Throwable) {
+                      // unreadable list: start empty
+                  }
+              }
+
+              private fun save() {
+                  val p = prefs ?: return
+                  val arr = JSONArray()
+                  for (e in _entries.value) {
+                      val o = JSONObject()
+                      o.put("messageId", e.messageId)
+                      o.put("fileId", e.fileId)
+                      o.put("title", e.title)
+                      o.put("groupId", e.groupId ?: "")
+                      o.put("groupTitle", e.groupTitle ?: "")
+                      o.put("sizeBytes", e.sizeBytes)
+                      o.put("durationSec", e.durationSec)
+                      o.put("thumbFileId", e.thumbFileId)
+                      o.put("state", e.state.name)
+                      o.put("downloadedBytes", e.downloadedBytes)
+                      arr.put(o)
+                  }
+                  p.edit().putString("entries", arr.toString()).apply()
+              }
+
+              private fun onFileUpdate(file: TdApi.File) {
+                  if (_entries.value.none { it.fileId == file.id }) return
+                  var stateChanged = false
+                  _entries.update { list ->
+                      list.map { e ->
+                          if (e.fileId != file.id) {
+                              e
+                          } else {
+                              val total = maxOf(file.size.toLong(), file.expectedSize.toLong(), e.sizeBytes)
+                              val local = file.local
+                              val done = local != null && local.isDownloadingCompleted
+                              val bytes = if (done) total else (local?.downloadedSize?.toLong() ?: e.downloadedBytes)
+                              val newState = if (done) DownloadState.Done else e.state
+                              if (newState != e.state) {
+                                  stateChanged = true
+                              }
+                              e.copy(sizeBytes = total, downloadedBytes = bytes, state = newState)
+                          }
+                      }
+                  }
+                  if (stateChanged) {
+                      save()
+                  }
+              }
+
+              private fun requestDownload(fileId: Int) {
+                  TelegramAuth.request(TdApi.DownloadFile(fileId, 16, 0, 0, false)) { r ->
+                      if (r is TdApi.File) {
+                          TdFileStateRegistry.update(r)
+                          onFileUpdate(r)
+                      }
+                  }
+              }
+
+              private fun setState(fileId: Int, state: DownloadState, resetBytes: Boolean = false) {
+                  _entries.update { list ->
+                      list.map { e ->
+                          if (e.fileId != fileId) {
+                              e
+                          } else if (resetBytes) {
+                              e.copy(state = state, downloadedBytes = 0L)
+                          } else {
+                              e.copy(state = state)
+                          }
+                      }
+                  }
+                  save()
+              }
+
+              /** Adds a video to the downloads and starts downloading it. */
+              fun enqueue(fileId: Int, sizeBytes: Long, title: String): EnqueueResult {
+                  if (fileId == 0) return EnqueueResult.Unavailable
+                  val existing = _entries.value.firstOrNull { it.fileId == fileId }
+                  if (existing != null) {
+                      return when (existing.state) {
+                          DownloadState.Done -> EnqueueResult.AlreadyDownloaded
+                          DownloadState.Running -> EnqueueResult.AlreadyQueued
+                          else -> {
+                              start(fileId)
+                              EnqueueResult.Added
+                          }
+                      }
+                  }
+                  val known = ChannelRepository.knownItem(fileId)
+                  val messageId = known?.messageId ?: 0L
+                  val group = if (messageId != 0L) {
+                      SeriesRepository.series.value.firstOrNull { it.episodeIds.contains(messageId) }
+                  } else {
+                      null
+                  }
+                  val entry = DownloadEntry(
+                      messageId = messageId,
+                      fileId = fileId,
+                      title = title.ifBlank { "Video" },
+                      groupId = group?.id,
+                      groupTitle = group?.title,
+                      sizeBytes = maxOf(sizeBytes, known?.sizeBytes ?: 0L),
+                      durationSec = known?.durationSec ?: 0,
+                      thumbFileId = known?.thumbnailFileId ?: 0,
+                      state = DownloadState.Running,
+                      downloadedBytes = 0L
+                  )
+                  _entries.update { it + entry }
+                  save()
+                  requestDownload(fileId)
+                  return EnqueueResult.Added
+              }
+
+              fun start(fileId: Int) {
+                  setState(fileId, DownloadState.Running)
+                  requestDownload(fileId)
+              }
+
+              fun pause(fileId: Int) {
+                  setState(fileId, DownloadState.Paused)
+                  TelegramAuth.request(TdApi.CancelDownloadFile(fileId, false)) { }
+              }
+
+              /** Stops the download and throws away what was already downloaded. */
+              fun cancel(fileId: Int) {
+                  TelegramAuth.request(TdApi.CancelDownloadFile(fileId, false)) { }
+                  TelegramAuth.request(TdApi.DeleteFile(fileId)) { }
+                  setState(fileId, DownloadState.Cancelled, resetBytes = true)
+              }
+
+              /** Removes a video from the downloads and deletes its file. */
+              fun remove(fileId: Int) {
+                  TelegramAuth.request(TdApi.CancelDownloadFile(fileId, false)) { }
+                  TelegramAuth.request(TdApi.DeleteFile(fileId)) { }
+                  _entries.update { list -> list.filter { it.fileId != fileId } }
+                  save()
+              }
+
+              fun removeAll() {
+                  for (e in _entries.value) {
+                      TelegramAuth.request(TdApi.CancelDownloadFile(e.fileId, false)) { }
+                      TelegramAuth.request(TdApi.DeleteFile(e.fileId)) { }
+                  }
+                  _entries.value = emptyList()
+                  save()
+              }
+
+              /** Checks every saved file against what is really on the phone. */
+              fun refreshAll() {
+                  for (entry in _entries.value) {
+                      val fileId = entry.fileId
+                      TelegramAuth.request(TdApi.GetFile(fileId)) { r ->
+                          if (r is TdApi.File) {
+                              val local = r.local
+                              val done = local != null && local.isDownloadingCompleted
+                              _entries.update { list ->
+                                  list.map { e ->
+                                      if (e.fileId != fileId) {
+                                          e
+                                      } else {
+                                          val total = maxOf(r.size.toLong(), r.expectedSize.toLong(), e.sizeBytes)
+                                          val newState = when {
+                                              done -> DownloadState.Done
+                                              e.state == DownloadState.Done -> DownloadState.Paused
+                                              else -> e.state
+                                          }
+                                          val bytes = if (done) total else (local?.downloadedSize?.toLong() ?: 0L)
+                                          e.copy(sizeBytes = total, downloadedBytes = bytes, state = newState)
+                                      }
+                                  }
+                              }
+                              save()
+                          }
+                      }
+                  }
+              }
+
+              fun freeBytes(): Long {
+                  val ctx = appContext ?: return 0L
+                  return runCatching { StatFs(ctx.filesDir.absolutePath).availableBytes }.getOrDefault(0L)
+              }
+          }
+          KOTLIN_EOF
+
+      - name: Patch ChannelRepository to remember seen videos (safe to run again)
+        run: |
+          cat > /tmp/patch_e_channelrepo.py <<'PY_EOF'
+          import sys
+
+          PATH = "app/src/main/java/com/tgmedia/app/telegram/ChannelRepository.kt"
+
+          with open(PATH, "r", encoding="utf-8") as f:
+              src = f.read()
+
+          if "fun knownItem" in src:
+              print("ChannelRepository already patched, nothing to do")
+              sys.exit(0)
+
+          OLD = "    private fun toItem(m: TdApi.Message): MediaItem? {\n"
+          NEW = (
+              "    private val knownItems = java.util.concurrent.ConcurrentHashMap<Int, MediaItem>()\n"
+              "\n"
+              "    /** A video the app has already seen, found by its file id. */\n"
+              "    fun knownItem(fileId: Int): MediaItem? = knownItems[fileId]\n"
+              "\n"
+              "    private fun toItem(m: TdApi.Message): MediaItem? {\n"
+              "        val item = toItemRaw(m)\n"
+              "        if (item != null && item.videoFileId != 0) {\n"
+              "            knownItems[item.videoFileId] = item\n"
+              "        }\n"
+              "        return item\n"
+              "    }\n"
+              "\n"
+              "    private fun toItemRaw(m: TdApi.Message): MediaItem? {\n"
+          )
+
+          if src.count(OLD) != 1:
+              print("ERROR: expected exactly 1 match for toItem in ChannelRepository but found " + str(src.count(OLD)))
+              sys.exit(1)
+
+          with open(PATH, "w", encoding="utf-8") as f:
+              f.write(src.replace(OLD, NEW))
+          print("patched " + PATH)
+          PY_EOF
+          python3 /tmp/patch_e_channelrepo.py
+          grep -q "fun knownItem" app/src/main/java/com/tgmedia/app/telegram/ChannelRepository.kt || { echo "ERROR: ChannelRepository not patched"; exit 1; }
+          grep -q "object DownloadManager" app/src/main/java/com/tgmedia/app/downloads/DownloadManager.kt || { echo "ERROR: DownloadManager not written"; exit 1; }
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Phase E part 1: download manager"
+          git push
