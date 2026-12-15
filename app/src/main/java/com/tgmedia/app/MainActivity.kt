@@ -1,6 +1,7 @@
 package com.tgmedia.app
 
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -32,12 +33,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tgmedia.app.config.AdminChecker
 import com.tgmedia.app.config.AdminFeaturedEditor
 import com.tgmedia.app.config.AdminLatestEditor
 import com.tgmedia.app.config.ConfigRepository
+import com.tgmedia.app.downloads.DownloadManager
+import com.tgmedia.app.downloads.EnqueueResult
 import com.tgmedia.app.series.SeriesGroup
 import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.telegram.AuthState
@@ -48,6 +52,7 @@ import com.tgmedia.app.ui.auth.AuthScreen
 import com.tgmedia.app.ui.channel.ChannelScreen
 import com.tgmedia.app.ui.components.MainTab
 import com.tgmedia.app.ui.components.TabBar
+import com.tgmedia.app.ui.downloads.DownloadedGroupScreen
 import com.tgmedia.app.ui.downloads.DownloadsScreen
 import com.tgmedia.app.ui.home.HomeScreen
 import com.tgmedia.app.ui.me.AppearanceScreen
@@ -83,6 +88,7 @@ sealed class Screen {
     data object Appearance : Screen()
     data object Search : Screen()
     data object AdminVideos : Screen()
+    data class DownloadedGroup(val key: String) : Screen()
     data object EditFeatured : Screen()
     data object EditLatest : Screen()
 }
@@ -95,6 +101,7 @@ private fun Screen.barHidden(): Boolean = isPlayer() || this is Screen.Search
 
 private fun Screen.tab(): MainTab = when (this) {
     is Screen.Downloads -> MainTab.Download
+    is Screen.DownloadedGroup -> MainTab.Download
     is Screen.Me -> MainTab.Me
     is Screen.Appearance -> MainTab.Me
     is Screen.AdminVideos -> MainTab.Me
@@ -114,6 +121,7 @@ private fun Screen.backTarget(): Screen? = when (this) {
     is Screen.Appearance -> Screen.Me
     is Screen.Search -> Screen.Home
     is Screen.AdminVideos -> Screen.Me
+    is Screen.DownloadedGroup -> Screen.Downloads
     is Screen.EditFeatured -> Screen.Home
     is Screen.EditLatest -> Screen.Home
 }
@@ -135,6 +143,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         ThemeStore.init(applicationContext)
+        DownloadManager.init(applicationContext)
         TelegramAuth.start(this)
         setContent {
             TGMediaTheme {
@@ -151,6 +160,7 @@ class MainActivity : ComponentActivity() {
                             AdminChecker.check()
                             ConfigRepository.refresh()
                             SeriesRepository.refresh()
+                            DownloadManager.refreshAll()
                         }
                     }
 
@@ -178,6 +188,18 @@ class MainActivity : ComponentActivity() {
                                     screen = Screen.StreamEpisodes(group.id, playable, index, backTo)
                                 }
                             }
+                        }
+
+                        val context = LocalContext.current
+                        val saveOffline: (Int, Long, String) -> Unit = { fileId, sizeBytes, title ->
+                            val result = DownloadManager.enqueue(fileId, sizeBytes, title)
+                            val message = when (result) {
+                                EnqueueResult.Added -> "Added to Downloads"
+                                EnqueueResult.AlreadyQueued -> "Already downloading"
+                                EnqueueResult.AlreadyDownloaded -> "Already downloaded"
+                                EnqueueResult.Unavailable -> "This video cannot be saved"
+                            }
+                            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                         }
 
                         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -246,9 +268,7 @@ class MainActivity : ComponentActivity() {
                                         onPlayEpisodes = { items, startIndex ->
                                             screen = Screen.StreamEpisodes(s.id, items, startIndex, Screen.Series(s.id))
                                         },
-                                        onSaveOffline = { fileId, sizeBytes, title ->
-                                            screen = Screen.SaveOffline(fileId, sizeBytes, title, Screen.Series(s.id))
-                                        },
+                                        onSaveOffline = saveOffline,
                                         modifier = bottom
                                     )
                                     is Screen.StreamEpisodes -> Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
@@ -259,7 +279,18 @@ class MainActivity : ComponentActivity() {
                                             modifier = Modifier
                                         )
                                     }
-                                    is Screen.Downloads -> DownloadsScreen(modifier = bottom)
+                                    is Screen.Downloads -> DownloadsScreen(
+                                        onOpenGroup = { key -> screen = Screen.DownloadedGroup(key) },
+                                        modifier = bottom
+                                    )
+                                    is Screen.DownloadedGroup -> DownloadedGroupScreen(
+                                        groupKey = s.key,
+                                        onBack = { screen = Screen.Downloads },
+                                        onPlay = { items, startIndex ->
+                                            screen = Screen.StreamEpisodes(s.key, items, startIndex, Screen.DownloadedGroup(s.key))
+                                        },
+                                        modifier = bottom
+                                    )
                                     is Screen.Me -> MeScreen(
                                         onOpenAppearance = { screen = Screen.Appearance },
                                         modifier = bottom,
@@ -281,9 +312,7 @@ class MainActivity : ComponentActivity() {
                                     is Screen.AdminVideos -> ChannelScreen(
                                         modifier = bottom,
                                         onPlayVideo = { fileId -> screen = Screen.Stream(fileId, Screen.AdminVideos) },
-                                        onSaveOffline = { fileId, sizeBytes, title ->
-                                            screen = Screen.SaveOffline(fileId, sizeBytes, title, Screen.AdminVideos)
-                                        },
+                                        onSaveOffline = saveOffline,
                                         onOpenSettings = { screen = Screen.Settings },
                                         onOpenSeries = { id -> screen = Screen.Series(id) }
                                     )
