@@ -77,11 +77,14 @@ fun PosterImage(
             preview = withContext(Dispatchers.IO) { decodePosterBytes(miniThumbnail) }
         }
         if (fileId != 0) {
+            // fix1: thumbnail wait moved off the UI thread
             PosterCache.gate.withPermit {
-                TelegramAuth.request(TdApi.DownloadFile(fileId, 1, 0, 0, false)) { r ->
-                    if (r is TdApi.File) TdFileStateRegistry.update(r)
+                val path = withContext(Dispatchers.IO) {
+                    TelegramAuth.request(TdApi.DownloadFile(fileId, 1, 0, 0, false)) { r ->
+                        if (r is TdApi.File) TdFileStateRegistry.update(r)
+                    }
+                    TdFileStateRegistry.waitForPath(fileId, 15000)
                 }
-                val path = TdFileStateRegistry.waitForPath(fileId, 15000)
                 if (path != null) {
                     val full = withContext(Dispatchers.IO) { decodePosterFile(path, targetPx) }
                     if (full != null) {

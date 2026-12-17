@@ -100,6 +100,8 @@ fun formatBytes(bytes: Long): String {
  */
 object DownloadManager {
     private const val PREFS = "tg_downloads"
+    // fix1: throttle progress writes per file so a fast download does not flood recomposition
+    private val lastProgressMs = HashMap<Int, Long>()
 
     private val _entries = MutableStateFlow<List<DownloadEntry>>(emptyList())
     val entries: StateFlow<List<DownloadEntry>> = _entries.asStateFlow()
@@ -176,6 +178,17 @@ object DownloadManager {
 
     private fun onFileUpdate(file: TdApi.File) {
         if (_entries.value.none { it.fileId == file.id }) return
+        val local = file.local
+        val done = local != null && local.isDownloadingCompleted
+        if (!done) {
+            // fix1: throttle progress writes to at most one every 300ms per file
+            val now = System.currentTimeMillis()
+            val last = lastProgressMs[file.id] ?: 0L
+            if (now - last < 300L) return
+            lastProgressMs[file.id] = now
+        } else {
+            lastProgressMs.remove(file.id)
+        }
         var stateChanged = false
         _entries.update { list ->
             list.map { e ->
@@ -183,8 +196,6 @@ object DownloadManager {
                     e
                 } else {
                     val total = maxOf(file.size.toLong(), file.expectedSize.toLong(), e.sizeBytes)
-                    val local = file.local
-                    val done = local != null && local.isDownloadingCompleted
                     val bytes = if (done) total else (local?.downloadedSize?.toLong() ?: e.downloadedBytes)
                     val newState = if (done) DownloadState.Done else e.state
                     if (newState != e.state) {
