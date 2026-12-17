@@ -1,0 +1,804 @@
+name: Phase E Fix 2 (offline playback and thumbnails, build)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+      TG_CHANNEL: ${{ secrets.TG_CHANNEL }}
+      TG_ADMIN_USER_ID: ${{ secrets.TG_ADMIN_USER_ID }}
+      TG_CONFIG_CHANNEL_ID: ${{ secrets.TG_CONFIG_CHANNEL_ID }}
+      TG_CONFIG_CHANNEL_USERNAME: ${{ secrets.TG_CONFIG_CHANNEL_USERNAME }}
+    steps:
+      - name: Check secrets
+        run: |
+          if [ -z "$TG_CONFIG_CHANNEL_USERNAME" ]; then
+            echo "ERROR: secret TG_CONFIG_CHANNEL_USERNAME is missing"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Check Phase E Fix 1 was run
+        run: |
+          grep -q "fix1: thumbnail wait moved off the UI thread" app/src/main/java/com/tgmedia/app/ui/components/PosterImage.kt || { echo "ERROR: run Phase E Fix 1 first"; exit 1; }
+          grep -q "fix1: throttle" app/src/main/java/com/tgmedia/app/downloads/DownloadManager.kt || { echo "ERROR: run Phase E Fix 1 first"; exit 1; }
+
+      - name: Ensure stable debug keystore
+        run: |
+          mkdir -p keystore
+          if [ ! -f keystore/debug.keystore ]; then
+            keytool -genkeypair -v -keystore keystore/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=TG Media Debug, OU=Dev, O=TG Media, L=Unknown, S=Unknown, C=US"
+          fi
+          grep -qxF '!keystore/debug.keystore' .gitignore || echo '!keystore/debug.keystore' >> .gitignore
+
+      - name: Patch DownloadManager (remember on-disk paths) - safe to run again
+        run: |
+          cat > /tmp/patch_fix2_dm.py <<'PY_EOF'
+          import sys
+
+          PATH = "app/src/main/java/com/tgmedia/app/downloads/DownloadManager.kt"
+
+          with open(PATH, "r", encoding="utf-8") as f:
+              src = f.read()
+
+          MARKER = "// fix2: resolved on-disk paths"
+          if MARKER in src:
+              print("DownloadManager.kt already patched (fix2)")
+              sys.exit(0)
+
+          if "// fix1: throttle" not in src:
+              print("ERROR: Phase E Fix 1 does not look applied to DownloadManager.kt yet")
+              sys.exit(1)
+
+          def must_replace(old, new, label):
+              global src
+              n = src.count(old)
+              if n != 1:
+                  print("ERROR: expected exactly 1 match (" + label + ") in DownloadManager.kt but found " + str(n))
+                  sys.exit(1)
+              src = src.replace(old, new)
+
+          must_replace(
+              """data class DownloadEntry(
+              val messageId: Long,
+              val fileId: Int,
+              val title: String,
+              val groupId: String?,
+              val groupTitle: String?,
+              val sizeBytes: Long,
+              val durationSec: Int,
+              val thumbFileId: Int,
+              val state: DownloadState,
+              val downloadedBytes: Long
+          ) {""",
+              """data class DownloadEntry(
+              val messageId: Long,
+              val fileId: Int,
+              val title: String,
+              val groupId: String?,
+              val groupTitle: String?,
+              val sizeBytes: Long,
+              val durationSec: Int,
+              val thumbFileId: Int,
+              val state: DownloadState,
+              val downloadedBytes: Long,
+              // fix2: resolved on-disk paths once downloaded, so playback/thumbnails work with no network
+              val localPath: String? = null,
+              val thumbLocalPath: String? = null
+          ) {""",
+              "DownloadEntry fields"
+          )
+
+          must_replace(
+              """fun DownloadEntry.toMediaItem(): MediaItem = MediaItem(
+              messageId = messageId,
+              isVideo = true,
+              caption = title,
+              date = 0,
+              sizeBytes = sizeBytes,
+              durationSec = durationSec,
+              canBeSaved = true,
+              videoFileId = fileId,
+              photoFileId = 0,
+              miniThumbnail = null,
+              thumbnailFileId = thumbFileId
+          )""",
+              """fun DownloadEntry.toMediaItem(): MediaItem = MediaItem(
+              messageId = messageId,
+              isVideo = true,
+              caption = title,
+              date = 0,
+              sizeBytes = sizeBytes,
+              durationSec = durationSec,
+              canBeSaved = true,
+              videoFileId = fileId,
+              photoFileId = 0,
+              miniThumbnail = null,
+              thumbnailFileId = thumbFileId,
+              localPath = localPath
+          )""",
+              "toMediaItem"
+          )
+
+          must_replace(
+              """        scope.launch {
+                      FileUpdates.updates.collect { onFileUpdate(it) }
+                  }""",
+              """        scope.launch {
+                      FileUpdates.updates.collect { f ->
+                          onFileUpdate(f)
+                          onThumbFileUpdate(f)
+                      }
+                  }""",
+              "init collector"
+          )
+
+          must_replace(
+              """                        thumbFileId = o.optInt("thumbFileId", 0),
+                                  state = state,
+                                  downloadedBytes = o.optLong("downloadedBytes", 0L)
+                              )
+                          )""",
+              """                        thumbFileId = o.optInt("thumbFileId", 0),
+                                  state = state,
+                                  downloadedBytes = o.optLong("downloadedBytes", 0L),
+                                  localPath = o.optString("localPath", "").ifEmpty { null },
+                                  thumbLocalPath = o.optString("thumbLocalPath", "").ifEmpty { null }
+                              )
+                          )""",
+              "load()"
+          )
+
+          must_replace(
+              """            o.put("thumbFileId", e.thumbFileId)
+                      o.put("state", e.state.name)
+                      o.put("downloadedBytes", e.downloadedBytes)
+                      arr.put(o)""",
+              """            o.put("thumbFileId", e.thumbFileId)
+                      o.put("state", e.state.name)
+                      o.put("downloadedBytes", e.downloadedBytes)
+                      o.put("localPath", e.localPath ?: "")
+                      o.put("thumbLocalPath", e.thumbLocalPath ?: "")
+                      arr.put(o)""",
+              "save()"
+          )
+
+          must_replace(
+              """    private fun onFileUpdate(file: TdApi.File) {
+                  if (_entries.value.none { it.fileId == file.id }) return
+                  val local = file.local
+                  val done = local != null && local.isDownloadingCompleted
+                  if (!done) {
+                      // fix1: throttle progress writes to at most one every 300ms per file
+                      val now = System.currentTimeMillis()
+                      val last = lastProgressMs[file.id] ?: 0L
+                      if (now - last < 300L) return
+                      lastProgressMs[file.id] = now
+                  } else {
+                      lastProgressMs.remove(file.id)
+                  }
+                  var stateChanged = false
+                  _entries.update { list ->
+                      list.map { e ->
+                          if (e.fileId != file.id) {
+                              e
+                          } else {
+                              val total = maxOf(file.size.toLong(), file.expectedSize.toLong(), e.sizeBytes)
+                              val bytes = if (done) total else (local?.downloadedSize?.toLong() ?: e.downloadedBytes)
+                              val newState = if (done) DownloadState.Done else e.state
+                              if (newState != e.state) {
+                                  stateChanged = true
+                              }
+                              e.copy(sizeBytes = total, downloadedBytes = bytes, state = newState)
+                          }
+                      }
+                  }
+                  if (stateChanged) {
+                      save()
+                  }
+              }
+
+              private fun requestDownload(fileId: Int) {
+                  TelegramAuth.request(TdApi.DownloadFile(fileId, 16, 0, 0, false)) { r ->
+                      if (r is TdApi.File) {
+                          TdFileStateRegistry.update(r)
+                          onFileUpdate(r)
+                      }
+                  }
+              }""",
+              """    private fun onFileUpdate(file: TdApi.File) {
+                  if (_entries.value.none { it.fileId == file.id }) return
+                  val local = file.local
+                  val done = local != null && local.isDownloadingCompleted
+                  if (!done) {
+                      // fix1: throttle progress writes to at most one every 300ms per file
+                      val now = System.currentTimeMillis()
+                      val last = lastProgressMs[file.id] ?: 0L
+                      if (now - last < 300L) return
+                      lastProgressMs[file.id] = now
+                  } else {
+                      lastProgressMs.remove(file.id)
+                  }
+                  var stateChanged = false
+                  _entries.update { list ->
+                      list.map { e ->
+                          if (e.fileId != file.id) {
+                              e
+                          } else {
+                              val total = maxOf(file.size.toLong(), file.expectedSize.toLong(), e.sizeBytes)
+                              val bytes = if (done) total else (local?.downloadedSize?.toLong() ?: e.downloadedBytes)
+                              val newState = if (done) DownloadState.Done else e.state
+                              if (newState != e.state) {
+                                  stateChanged = true
+                              }
+                              // fix2: remember the on-disk path once the video is fully downloaded
+                              val newLocalPath = if (done) (local?.path?.takeIf { it.isNotEmpty() } ?: e.localPath) else e.localPath
+                              e.copy(sizeBytes = total, downloadedBytes = bytes, state = newState, localPath = newLocalPath)
+                          }
+                      }
+                  }
+                  if (stateChanged) {
+                      save()
+                  }
+                  if (done) {
+                      val thumbId = _entries.value.firstOrNull { it.fileId == file.id }?.thumbFileId ?: 0
+                      if (thumbId != 0) requestThumbDownload(thumbId)
+                  }
+              }
+
+              /** fix2: tracks the thumbnail file's own download, so it can be shown with no network once saved. */
+              private fun onThumbFileUpdate(file: TdApi.File) {
+                  if (_entries.value.none { it.thumbFileId == file.id }) return
+                  val local = file.local
+                  val path = local?.path
+                  if (local == null || !local.isDownloadingCompleted || path.isNullOrEmpty()) return
+                  var changed = false
+                  _entries.update { list ->
+                      list.map { e ->
+                          if (e.thumbFileId == file.id && e.thumbLocalPath != path) {
+                              changed = true
+                              e.copy(thumbLocalPath = path)
+                          } else {
+                              e
+                          }
+                      }
+                  }
+                  if (changed) {
+                      save()
+                  }
+              }
+
+              /** fix2: asks TDLib to fetch and keep the thumbnail file on disk too. */
+              private fun requestThumbDownload(thumbFileId: Int) {
+                  TelegramAuth.request(TdApi.DownloadFile(thumbFileId, 2, 0, 0, false)) { r ->
+                      if (r is TdApi.File) {
+                          TdFileStateRegistry.update(r)
+                          onThumbFileUpdate(r)
+                      }
+                  }
+              }
+
+              private fun requestDownload(fileId: Int) {
+                  TelegramAuth.request(TdApi.DownloadFile(fileId, 16, 0, 0, false)) { r ->
+                      if (r is TdApi.File) {
+                          TdFileStateRegistry.update(r)
+                          onFileUpdate(r)
+                      }
+                  }
+              }""",
+              "onFileUpdate/requestDownload block"
+          )
+
+          must_replace(
+              """        _entries.update { it + entry }
+                  save()
+                  requestDownload(fileId)
+                  return EnqueueResult.Added
+              }""",
+              """        _entries.update { it + entry }
+                  save()
+                  requestDownload(fileId)
+                  if (entry.thumbFileId != 0) {
+                      requestThumbDownload(entry.thumbFileId)
+                  }
+                  return EnqueueResult.Added
+              }""",
+              "enqueue()"
+          )
+
+          must_replace(
+              """    /** Checks every saved file against what is really on the phone. */
+              fun refreshAll() {
+                  for (entry in _entries.value) {
+                      val fileId = entry.fileId
+                      TelegramAuth.request(TdApi.GetFile(fileId)) { r ->
+                          if (r is TdApi.File) {
+                              val local = r.local
+                              val done = local != null && local.isDownloadingCompleted
+                              _entries.update { list ->
+                                  list.map { e ->
+                                      if (e.fileId != fileId) {
+                                          e
+                                      } else {
+                                          val total = maxOf(r.size.toLong(), r.expectedSize.toLong(), e.sizeBytes)
+                                          val newState = when {
+                                              done -> DownloadState.Done
+                                              e.state == DownloadState.Done -> DownloadState.Paused
+                                              else -> e.state
+                                          }
+                                          val bytes = if (done) total else (local?.downloadedSize?.toLong() ?: 0L)
+                                          e.copy(sizeBytes = total, downloadedBytes = bytes, state = newState)
+                                      }
+                                  }
+                              }
+                              save()
+                          }
+                      }
+                  }
+              }""",
+              """    /** Checks every saved file against what is really on the phone. */
+              fun refreshAll() {
+                  for (entry in _entries.value) {
+                      val fileId = entry.fileId
+                      TelegramAuth.request(TdApi.GetFile(fileId)) { r ->
+                          if (r is TdApi.File) {
+                              val local = r.local
+                              val done = local != null && local.isDownloadingCompleted
+                              _entries.update { list ->
+                                  list.map { e ->
+                                      if (e.fileId != fileId) {
+                                          e
+                                      } else {
+                                          val total = maxOf(r.size.toLong(), r.expectedSize.toLong(), e.sizeBytes)
+                                          val newState = when {
+                                              done -> DownloadState.Done
+                                              e.state == DownloadState.Done -> DownloadState.Paused
+                                              else -> e.state
+                                          }
+                                          val bytes = if (done) total else (local?.downloadedSize?.toLong() ?: 0L)
+                                          // fix2: pick up the on-disk path once it is confirmed downloaded
+                                          val newLocalPath = if (done) (local?.path?.takeIf { it.isNotEmpty() } ?: e.localPath) else e.localPath
+                                          e.copy(sizeBytes = total, downloadedBytes = bytes, state = newState, localPath = newLocalPath)
+                                      }
+                                  }
+                              }
+                              save()
+                          }
+                      }
+                      if (entry.thumbFileId != 0) {
+                          requestThumbDownload(entry.thumbFileId)
+                      }
+                  }
+              }""",
+              "refreshAll()"
+          )
+
+          with open(PATH, "w", encoding="utf-8") as f:
+              f.write(src)
+
+          print("DownloadManager.kt patched (fix2)")
+          PY_EOF
+          python3 /tmp/patch_fix2_dm.py
+          grep -q "fix2: resolved on-disk paths" app/src/main/java/com/tgmedia/app/downloads/DownloadManager.kt
+
+      - name: Patch MediaItem (add localPath field) - safe to run again
+        run: |
+          cat > /tmp/patch_fix2_mi.py <<'PY_EOF'
+          import sys
+
+          PATH = "app/src/main/java/com/tgmedia/app/telegram/ChannelRepository.kt"
+
+          with open(PATH, "r", encoding="utf-8") as f:
+              src = f.read()
+
+          MARKER = "// fix2: set for a downloaded entry"
+          if MARKER in src:
+              print("ChannelRepository.kt already patched (fix2)")
+              sys.exit(0)
+
+          OLD = """data class MediaItem(
+              val messageId: Long,
+              val isVideo: Boolean,
+              val caption: String,
+              val date: Int,
+              val sizeBytes: Long,
+              val durationSec: Int,
+              val canBeSaved: Boolean,
+              val videoFileId: Int,
+              val photoFileId: Int,
+              val miniThumbnail: ByteArray?,
+              val thumbnailFileId: Int
+          )"""
+
+          NEW = """data class MediaItem(
+              val messageId: Long,
+              val isVideo: Boolean,
+              val caption: String,
+              val date: Int,
+              val sizeBytes: Long,
+              val durationSec: Int,
+              val canBeSaved: Boolean,
+              val videoFileId: Int,
+              val photoFileId: Int,
+              val miniThumbnail: ByteArray?,
+              val thumbnailFileId: Int,
+              // fix2: set for a downloaded entry so the player can read the file straight from disk
+              val localPath: String? = null
+          )"""
+
+          n = src.count(OLD)
+          if n != 1:
+              print("ERROR: expected exactly 1 match in ChannelRepository.kt but found " + str(n))
+              sys.exit(1)
+
+          src = src.replace(OLD, NEW)
+
+          with open(PATH, "w", encoding="utf-8") as f:
+              f.write(src)
+
+          print("ChannelRepository.kt patched (fix2)")
+          PY_EOF
+          python3 /tmp/patch_fix2_mi.py
+          grep -q "fix2: set for a downloaded entry" app/src/main/java/com/tgmedia/app/telegram/ChannelRepository.kt
+
+      - name: Patch StreamingPlayerScreen (play local file with no TDLib call) - safe to run again
+        run: |
+          cat > /tmp/patch_fix2_player.py <<'PY_EOF'
+          import sys
+
+          PATH = "app/src/main/java/com/tgmedia/app/ui/player/StreamingPlayerScreen.kt"
+
+          with open(PATH, "r", encoding="utf-8") as f:
+              src = f.read()
+
+          MARKER = "// fix2: play straight from the saved file"
+          if MARKER in src:
+              print("StreamingPlayerScreen.kt already patched (fix2)")
+              sys.exit(0)
+
+          def must_replace(old, new, label):
+              global src
+              n = src.count(old)
+              if n != 1:
+                  print("ERROR: expected exactly 1 match (" + label + ") in StreamingPlayerScreen.kt but found " + str(n))
+                  sys.exit(1)
+              src = src.replace(old, new)
+
+          must_replace(
+              "import android.net.Uri\n",
+              "import android.net.Uri\nimport java.io.File as JFile\n",
+              "import"
+          )
+
+          must_replace(
+              """    val fileId = current.videoFileId
+
+              val exoPlayer = remember(fileId) {
+                  val dataSourceFactory = TelegramDataSource.Factory(fileId, current.sizeBytes)
+                  val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory, DefaultExtractorsFactory())
+                      .createMediaSource(Media3Item.fromUri(Uri.parse("tdlib://file/" + fileId)))
+                  ExoPlayer.Builder(context).build().apply {
+                      addListener(object : Player.Listener {
+                          override fun onPlaybackStateChanged(state: Int) {
+                              isBuffering = state == Player.STATE_BUFFERING
+                              if (state == Player.STATE_ENDED && index < items.size - 1) {
+                                  index += 1
+                              }
+                          }
+                          override fun onIsPlayingChanged(playing: Boolean) {
+                              isPlaying = playing
+                          }
+                          override fun onPlayerError(error: PlaybackException) {
+                              playerError = (error.message ?: "Playback error") + " [" + error.errorCodeName + "]"
+                          }
+                      })
+                      setMediaSource(mediaSource)
+                      val resumeAt = PlaybackPositionStore.get(fileId)
+                      if (resumeAt > 0) seekTo(resumeAt)
+                      prepare()
+                      playWhenReady = true
+                  }
+              }""",
+              """    val fileId = current.videoFileId
+              // fix2: play straight from the saved file when we have one on disk, no TDLib round trip (works offline)
+              val localFile = current.localPath?.let { p -> JFile(p).takeIf { it.exists() } }
+
+              val exoPlayer = remember(fileId, localFile?.path) {
+                  ExoPlayer.Builder(context).build().apply {
+                      addListener(object : Player.Listener {
+                          override fun onPlaybackStateChanged(state: Int) {
+                              isBuffering = state == Player.STATE_BUFFERING
+                              if (state == Player.STATE_ENDED && index < items.size - 1) {
+                                  index += 1
+                              }
+                          }
+                          override fun onIsPlayingChanged(playing: Boolean) {
+                              isPlaying = playing
+                          }
+                          override fun onPlayerError(error: PlaybackException) {
+                              playerError = (error.message ?: "Playback error") + " [" + error.errorCodeName + "]"
+                          }
+                      })
+                      if (localFile != null) {
+                          setMediaItem(Media3Item.fromUri(Uri.fromFile(localFile)))
+                      } else {
+                          val dataSourceFactory = TelegramDataSource.Factory(fileId, current.sizeBytes)
+                          val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory, DefaultExtractorsFactory())
+                              .createMediaSource(Media3Item.fromUri(Uri.parse("tdlib://file/" + fileId)))
+                          setMediaSource(mediaSource)
+                      }
+                      val resumeAt = PlaybackPositionStore.get(fileId)
+                      if (resumeAt > 0) seekTo(resumeAt)
+                      prepare()
+                      playWhenReady = true
+                  }
+              }""",
+              "exoPlayer remember block"
+          )
+
+          with open(PATH, "w", encoding="utf-8") as f:
+              f.write(src)
+
+          print("StreamingPlayerScreen.kt patched (fix2)")
+          PY_EOF
+          python3 /tmp/patch_fix2_player.py
+          grep -q "fix2: play straight from the saved file" app/src/main/java/com/tgmedia/app/ui/player/StreamingPlayerScreen.kt
+
+      - name: Patch PosterImage (show local thumbnail with no TDLib call) - safe to run again
+        run: |
+          cat > /tmp/patch_fix2_poster.py <<'PY_EOF'
+          import sys
+
+          PATH = "app/src/main/java/com/tgmedia/app/ui/components/PosterImage.kt"
+
+          with open(PATH, "r", encoding="utf-8") as f:
+              src = f.read()
+
+          MARKER = "// fix2: have the on-disk path"
+          if MARKER in src:
+              print("PosterImage.kt already patched (fix2)")
+              sys.exit(0)
+
+          if "// fix1: thumbnail wait moved off the UI thread" not in src:
+              print("ERROR: Phase E Fix 1 does not look applied to PosterImage.kt yet")
+              sys.exit(1)
+
+          def must_replace(old, new, label):
+              global src
+              n = src.count(old)
+              if n != 1:
+                  print("ERROR: expected exactly 1 match (" + label + ") in PosterImage.kt but found " + str(n))
+                  sys.exit(1)
+              src = src.replace(old, new)
+
+          must_replace(
+              "import android.graphics.BitmapFactory\n",
+              "import android.graphics.BitmapFactory\nimport java.io.File\n",
+              "import"
+          )
+
+          must_replace(
+              """fun PosterImage(
+              miniThumbnail: ByteArray?,
+              fileId: Int,
+              modifier: Modifier = Modifier,
+              targetPx: Int = 480,
+              corner: Dp = 0.dp,
+              contentScale: ContentScale = ContentScale.Crop
+          ) {""",
+              """fun PosterImage(
+              miniThumbnail: ByteArray?,
+              fileId: Int,
+              modifier: Modifier = Modifier,
+              targetPx: Int = 480,
+              corner: Dp = 0.dp,
+              contentScale: ContentScale = ContentScale.Crop,
+              // fix2: when a downloaded entry already has the file on disk, show it with no TDLib/network call
+              localPath: String? = null
+          ) {""",
+              "signature"
+          )
+
+          must_replace(
+              """    LaunchedEffect(key, miniThumbnail) {
+                  if (bitmap != null) return@LaunchedEffect
+                  if (preview == null && miniThumbnail != null) {
+                      preview = withContext(Dispatchers.IO) { decodePosterBytes(miniThumbnail) }
+                  }
+                  if (fileId != 0) {""",
+              """    LaunchedEffect(key, miniThumbnail, localPath) {
+                  if (bitmap != null) return@LaunchedEffect
+                  if (preview == null && miniThumbnail != null) {
+                      preview = withContext(Dispatchers.IO) { decodePosterBytes(miniThumbnail) }
+                  }
+                  if (localPath != null) {
+                      // fix2: have the on-disk path already, skip TDLib entirely
+                      val full = withContext(Dispatchers.IO) {
+                          if (File(localPath).exists()) decodePosterFile(localPath, targetPx) else null
+                      }
+                      if (full != null) {
+                          PosterCache.bitmaps.put(key, full)
+                          bitmap = full
+                          return@LaunchedEffect
+                      }
+                  }
+                  if (fileId != 0) {""",
+              "LaunchedEffect head"
+          )
+
+          with open(PATH, "w", encoding="utf-8") as f:
+              f.write(src)
+
+          print("PosterImage.kt patched (fix2)")
+          PY_EOF
+          python3 /tmp/patch_fix2_poster.py
+          grep -q "fix2: have the on-disk path" app/src/main/java/com/tgmedia/app/ui/components/PosterImage.kt
+
+      - name: Patch DownloadsScreen (pass the thumbnail's local path) - safe to run again
+        run: |
+          cat > /tmp/patch_fix2_ds.py <<'PY_EOF'
+          import sys
+
+          PATH = "app/src/main/java/com/tgmedia/app/ui/downloads/DownloadsScreen.kt"
+
+          with open(PATH, "r", encoding="utf-8") as f:
+              src = f.read()
+
+          MARKER = "// fix2"
+          if "localPath = entry.thumbLocalPath" in src and "localPath = first?.thumbLocalPath" in src:
+              print("DownloadsScreen.kt already patched (fix2)")
+              sys.exit(0)
+
+          def must_replace(old, new, label):
+              global src
+              n = src.count(old)
+              if n != 1:
+                  print("ERROR: expected exactly 1 match (" + label + ") in DownloadsScreen.kt but found " + str(n))
+                  sys.exit(1)
+              src = src.replace(old, new)
+
+          must_replace(
+              """                PosterImage(
+                              miniThumbnail = null,
+                              fileId = entry.thumbFileId,
+                              modifier = Modifier.size(width = 64.dp, height = 48.dp),
+                              targetPx = 240,
+                              corner = 8.dp
+                          )""",
+              """                PosterImage(
+                              miniThumbnail = null,
+                              fileId = entry.thumbFileId,
+                              localPath = entry.thumbLocalPath,
+                              modifier = Modifier.size(width = 64.dp, height = 48.dp),
+                              targetPx = 240,
+                              corner = 8.dp
+                          )""",
+              "ActiveCard poster"
+          )
+
+          must_replace(
+              """        PosterImage(
+                      miniThumbnail = null,
+                      fileId = first?.thumbFileId ?: 0,
+                      modifier = Modifier.size(width = 64.dp, height = 48.dp),
+                      targetPx = 240,
+                      corner = 8.dp
+                  )""",
+              """        PosterImage(
+                      miniThumbnail = null,
+                      fileId = first?.thumbFileId ?: 0,
+                      localPath = first?.thumbLocalPath,
+                      modifier = Modifier.size(width = 64.dp, height = 48.dp),
+                      targetPx = 240,
+                      corner = 8.dp
+                  )""",
+              "DoneCard poster"
+          )
+
+          with open(PATH, "w", encoding="utf-8") as f:
+              f.write(src)
+
+          print("DownloadsScreen.kt patched (fix2)")
+          PY_EOF
+          python3 /tmp/patch_fix2_ds.py
+          grep -q "localPath = entry.thumbLocalPath" app/src/main/java/com/tgmedia/app/ui/downloads/DownloadsScreen.kt
+          grep -q "localPath = first?.thumbLocalPath" app/src/main/java/com/tgmedia/app/ui/downloads/DownloadsScreen.kt
+
+      - name: Patch DownloadedGroupScreen (pass the thumbnail's local path) - safe to run again
+        run: |
+          cat > /tmp/patch_fix2_dgs.py <<'PY_EOF'
+          import sys
+
+          PATH = "app/src/main/java/com/tgmedia/app/ui/downloads/DownloadedGroupScreen.kt"
+
+          with open(PATH, "r", encoding="utf-8") as f:
+              src = f.read()
+
+          if "localPath = entry.thumbLocalPath" in src:
+              print("DownloadedGroupScreen.kt already patched (fix2)")
+              sys.exit(0)
+
+          OLD = """        PosterImage(
+                      miniThumbnail = null,
+                      fileId = entry.thumbFileId,
+                      modifier = Modifier.size(width = 64.dp, height = 48.dp),
+                      targetPx = 240,
+                      corner = 8.dp
+                  )"""
+
+          NEW = """        PosterImage(
+                      miniThumbnail = null,
+                      fileId = entry.thumbFileId,
+                      localPath = entry.thumbLocalPath,
+                      modifier = Modifier.size(width = 64.dp, height = 48.dp),
+                      targetPx = 240,
+                      corner = 8.dp
+                  )"""
+
+          n = src.count(OLD)
+          if n != 1:
+              print("ERROR: expected exactly 1 match in DownloadedGroupScreen.kt but found " + str(n))
+              sys.exit(1)
+
+          src = src.replace(OLD, NEW)
+
+          with open(PATH, "w", encoding="utf-8") as f:
+              f.write(src)
+
+          print("DownloadedGroupScreen.kt patched (fix2)")
+          PY_EOF
+          python3 /tmp/patch_fix2_dgs.py
+          grep -q "localPath = entry.thumbLocalPath" app/src/main/java/com/tgmedia/app/ui/downloads/DownloadedGroupScreen.kt
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "Phase E fix 2: downloaded videos/thumbnails play with no network once saved"
+          git push
+
+      - name: Add TDLib (Java + arm64 native library)
+        run: |
+          gh release download tdlib-android-build --repo "$GITHUB_REPOSITORY" --pattern tdlib.zip
+          unzip -q tdlib.zip -d tdx
+          mkdir -p app/src/main/java/org/drinkless/tdlib app/src/main/jniLibs/arm64-v8a
+          cp tdx/tdlib/java/org/drinkless/tdlib/*.java app/src/main/java/org/drinkless/tdlib/
+          cp tdx/tdlib/libs/arm64-v8a/libtdjni.so app/src/main/jniLibs/arm64-v8a/
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build both flavor debug APKs
+        run: gradle assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-standard-apk
+          path: app/build/outputs/apk/standard/debug/*.apk
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tg-media-admin-apk
+          path: app/build/outputs/apk/admin/debug/*.apk
+          retention-days: 14
