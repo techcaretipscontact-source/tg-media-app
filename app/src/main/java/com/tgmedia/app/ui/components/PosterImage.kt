@@ -2,6 +2,7 @@ package com.tgmedia.app.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import java.io.File
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -65,16 +66,29 @@ fun PosterImage(
     modifier: Modifier = Modifier,
     targetPx: Int = 480,
     corner: Dp = 0.dp,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    // fix2: when a downloaded entry already has the file on disk, show it with no TDLib/network call
+    localPath: String? = null
 ) {
     val key = fileId.toString() + "@" + targetPx
     var bitmap by remember(key) { mutableStateOf<Bitmap?>(if (fileId != 0) PosterCache.bitmaps.get(key) else null) }
     var preview by remember(miniThumbnail) { mutableStateOf<Bitmap?>(null) }
 
-    LaunchedEffect(key, miniThumbnail) {
+    LaunchedEffect(key, miniThumbnail, localPath) {
         if (bitmap != null) return@LaunchedEffect
         if (preview == null && miniThumbnail != null) {
             preview = withContext(Dispatchers.IO) { decodePosterBytes(miniThumbnail) }
+        }
+        if (localPath != null) {
+            // fix2: have the on-disk path already, skip TDLib entirely
+            val full = withContext(Dispatchers.IO) {
+                if (File(localPath).exists()) decodePosterFile(localPath, targetPx) else null
+            }
+            if (full != null) {
+                PosterCache.bitmaps.put(key, full)
+                bitmap = full
+                return@LaunchedEffect
+            }
         }
         if (fileId != 0) {
             // fix1: thumbnail wait moved off the UI thread

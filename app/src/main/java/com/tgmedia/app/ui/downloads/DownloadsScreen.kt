@@ -270,6 +270,7 @@ private fun ActiveCard(entry: DownloadEntry) {
                 PosterImage(
                     miniThumbnail = null,
                     fileId = entry.thumbFileId,
+                    localPath = entry.thumbLocalPath,
                     modifier = Modifier.size(width = 64.dp, height = 48.dp),
                     targetPx = 240,
                     corner = 8.dp
@@ -332,6 +333,7 @@ private fun DoneCard(group: DoneGroup, onClick: () -> Unit) {
         PosterImage(
             miniThumbnail = null,
             fileId = first?.thumbFileId ?: 0,
+            localPath = first?.thumbLocalPath,
             modifier = Modifier.size(width = 64.dp, height = 48.dp),
             targetPx = 240,
             corner = 8.dp

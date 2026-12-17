@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.net.Uri
+import java.io.File as JFile
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -160,11 +161,10 @@ fun StreamingPlayerScreen(
     }
 
     val fileId = current.videoFileId
+    // fix2: play straight from the saved file when we have one on disk, no TDLib round trip (works offline)
+    val localFile = current.localPath?.let { p -> JFile(p).takeIf { it.exists() } }
 
-    val exoPlayer = remember(fileId) {
-        val dataSourceFactory = TelegramDataSource.Factory(fileId, current.sizeBytes)
-        val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory, DefaultExtractorsFactory())
-            .createMediaSource(Media3Item.fromUri(Uri.parse("tdlib://file/" + fileId)))
+    val exoPlayer = remember(fileId, localFile?.path) {
         ExoPlayer.Builder(context).build().apply {
             addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
@@ -180,7 +180,14 @@ fun StreamingPlayerScreen(
                     playerError = (error.message ?: "Playback error") + " [" + error.errorCodeName + "]"
                 }
             })
-            setMediaSource(mediaSource)
+            if (localFile != null) {
+                setMediaItem(Media3Item.fromUri(Uri.fromFile(localFile)))
+            } else {
+                val dataSourceFactory = TelegramDataSource.Factory(fileId, current.sizeBytes)
+                val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory, DefaultExtractorsFactory())
+                    .createMediaSource(Media3Item.fromUri(Uri.parse("tdlib://file/" + fileId)))
+                setMediaSource(mediaSource)
+            }
             val resumeAt = PlaybackPositionStore.get(fileId)
             if (resumeAt > 0) seekTo(resumeAt)
             prepare()

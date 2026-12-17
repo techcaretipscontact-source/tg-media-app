@@ -36,7 +36,10 @@ data class DownloadEntry(
     val durationSec: Int,
     val thumbFileId: Int,
     val state: DownloadState,
-    val downloadedBytes: Long
+    val downloadedBytes: Long,
+    // fix2: resolved on-disk paths once downloaded, so playback/thumbnails work with no network
+    val localPath: String? = null,
+    val thumbLocalPath: String? = null
 ) {
     val progress: Float
         get() = if (sizeBytes > 0L) (downloadedBytes.toFloat() / sizeBytes.toFloat()).coerceIn(0f, 1f) else 0f
@@ -54,7 +57,8 @@ fun DownloadEntry.toMediaItem(): MediaItem = MediaItem(
     videoFileId = fileId,
     photoFileId = 0,
     miniThumbnail = null,
-    thumbnailFileId = thumbFileId
+    thumbnailFileId = thumbFileId,
+    localPath = localPath
 )
 
 /** Key and title of the group a downloaded video belongs to. Single videos get their own key. */
@@ -117,7 +121,10 @@ object DownloadManager {
         prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         load()
         scope.launch {
-            FileUpdates.updates.collect { onFileUpdate(it) }
+            FileUpdates.updates.collect { f ->
+                onFileUpdate(f)
+                onThumbFileUpdate(f)
+            }
         }
     }
 
@@ -146,7 +153,9 @@ object DownloadManager {
                         durationSec = o.optInt("durationSec", 0),
                         thumbFileId = o.optInt("thumbFileId", 0),
                         state = state,
-                        downloadedBytes = o.optLong("downloadedBytes", 0L)
+                        downloadedBytes = o.optLong("downloadedBytes", 0L),
+                        localPath = o.optString("localPath", "").ifEmpty { null },
+                        thumbLocalPath = o.optString("thumbLocalPath", "").ifEmpty { null }
                     )
                 )
             }
@@ -171,6 +180,8 @@ object DownloadManager {
             o.put("thumbFileId", e.thumbFileId)
             o.put("state", e.state.name)
             o.put("downloadedBytes", e.downloadedBytes)
+            o.put("localPath", e.localPath ?: "")
+            o.put("thumbLocalPath", e.thumbLocalPath ?: "")
             arr.put(o)
         }
         p.edit().putString("entries", arr.toString()).apply()
@@ -201,12 +212,50 @@ object DownloadManager {
                     if (newState != e.state) {
                         stateChanged = true
                     }
-                    e.copy(sizeBytes = total, downloadedBytes = bytes, state = newState)
+                    // fix2: remember the on-disk path once the video is fully downloaded
+                    val newLocalPath = if (done) (local?.path?.takeIf { it.isNotEmpty() } ?: e.localPath) else e.localPath
+                    e.copy(sizeBytes = total, downloadedBytes = bytes, state = newState, localPath = newLocalPath)
                 }
             }
         }
         if (stateChanged) {
             save()
+        }
+        if (done) {
+            val thumbId = _entries.value.firstOrNull { it.fileId == file.id }?.thumbFileId ?: 0
+            if (thumbId != 0) requestThumbDownload(thumbId)
+        }
+    }
+
+    /** fix2: tracks the thumbnail file's own download, so it can be shown with no network once saved. */
+    private fun onThumbFileUpdate(file: TdApi.File) {
+        if (_entries.value.none { it.thumbFileId == file.id }) return
+        val local = file.local
+        val path = local?.path
+        if (local == null || !local.isDownloadingCompleted || path.isNullOrEmpty()) return
+        var changed = false
+        _entries.update { list ->
+            list.map { e ->
+                if (e.thumbFileId == file.id && e.thumbLocalPath != path) {
+                    changed = true
+                    e.copy(thumbLocalPath = path)
+                } else {
+                    e
+                }
+            }
+        }
+        if (changed) {
+            save()
+        }
+    }
+
+    /** fix2: asks TDLib to fetch and keep the thumbnail file on disk too. */
+    private fun requestThumbDownload(thumbFileId: Int) {
+        TelegramAuth.request(TdApi.DownloadFile(thumbFileId, 2, 0, 0, false)) { r ->
+            if (r is TdApi.File) {
+                TdFileStateRegistry.update(r)
+                onThumbFileUpdate(r)
+            }
         }
     }
 
@@ -270,6 +319,9 @@ object DownloadManager {
         _entries.update { it + entry }
         save()
         requestDownload(fileId)
+        if (entry.thumbFileId != 0) {
+            requestThumbDownload(entry.thumbFileId)
+        }
         return EnqueueResult.Added
     }
 
@@ -327,12 +379,17 @@ object DownloadManager {
                                     else -> e.state
                                 }
                                 val bytes = if (done) total else (local?.downloadedSize?.toLong() ?: 0L)
-                                e.copy(sizeBytes = total, downloadedBytes = bytes, state = newState)
+                                // fix2: pick up the on-disk path once it is confirmed downloaded
+                                val newLocalPath = if (done) (local?.path?.takeIf { it.isNotEmpty() } ?: e.localPath) else e.localPath
+                                e.copy(sizeBytes = total, downloadedBytes = bytes, state = newState, localPath = newLocalPath)
                             }
                         }
                     }
                     save()
                 }
+            }
+            if (entry.thumbFileId != 0) {
+                requestThumbDownload(entry.thumbFileId)
             }
         }
     }

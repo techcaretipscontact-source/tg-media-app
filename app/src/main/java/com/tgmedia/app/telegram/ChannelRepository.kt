@@ -19,7 +19,9 @@ data class MediaItem(
     val videoFileId: Int,
     val photoFileId: Int,
     val miniThumbnail: ByteArray?,
-    val thumbnailFileId: Int
+    val thumbnailFileId: Int,
+    // fix2: set for a downloaded entry so the player can read the file straight from disk
+    val localPath: String? = null
 )
 
 sealed interface ChannelState {
