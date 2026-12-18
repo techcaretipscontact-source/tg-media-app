@@ -37,6 +37,26 @@ object TdFileStateRegistry {
     }
 
     /**
+     * Like [waitForPath] but only returns once the download has actually finished, so a
+     * half-downloaded file is never handed to a decoder (posters/thumbnails use this; streaming
+     * playback keeps using [waitForPath] + [waitForBytes], which must see a path early).
+     */
+    fun waitForCompletedPath(fileId: Int, timeoutMs: Long): String? {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        synchronized(lock) {
+            while (true) {
+                val local = files[fileId]?.local
+                if (local != null && local.isDownloadingCompleted && !local.path.isNullOrEmpty()) {
+                    return local.path
+                }
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0) return null
+                lock.wait(remaining)
+            }
+        }
+    }
+
+    /**
      * Waits until at least 1 byte is available starting at [position].
      * Returns how many contiguous bytes are available from [position], or -1 on timeout.
      */
