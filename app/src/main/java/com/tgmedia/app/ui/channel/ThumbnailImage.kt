@@ -1,7 +1,6 @@
 package com.tgmedia.app.ui.channel
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -19,105 +18,39 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import com.tgmedia.app.telegram.TdFileStateRegistry
-import com.tgmedia.app.telegram.TelegramAuth
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
-import org.drinkless.tdlib.TdApi
-import java.util.Collections
+import com.tgmedia.app.ui.components.TelegramImageLoader
 
 private const val THUMB_PX = 160
 
-private object ThumbnailCache {
-    private val bitmaps = Collections.synchronizedMap(LinkedHashMap<Int, Bitmap>())
-    private val miniBitmaps = Collections.synchronizedMap(LinkedHashMap<Int, Bitmap>())
-    private val requested = Collections.synchronizedSet(HashSet<Int>())
-    val downloadGate = Semaphore(3)
-
-    fun getFull(fileId: Int): Bitmap? = bitmaps[fileId]
-    fun putFull(fileId: Int, b: Bitmap) { bitmaps[fileId] = b }
-
-    fun getMini(key: Int): Bitmap? = miniBitmaps[key]
-    fun putMini(key: Int, b: Bitmap) { miniBitmaps[key] = b }
-
-    fun markRequested(fileId: Int): Boolean = requested.add(fileId)
-}
-
-private fun decodeSampledFromBytes(bytes: ByteArray, reqPx: Int): Bitmap? {
-    val boundsOpts = BitmapFactory.Options()
-    boundsOpts.inJustDecodeBounds = true
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
-    boundsOpts.inSampleSize = calcSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, reqPx)
-    boundsOpts.inJustDecodeBounds = false
-    return runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts) }.getOrNull()
-}
-
-private fun decodeSampledFromFile(path: String, reqPx: Int): Bitmap? {
-    val boundsOpts = BitmapFactory.Options()
-    boundsOpts.inJustDecodeBounds = true
-    BitmapFactory.decodeFile(path, boundsOpts)
-    boundsOpts.inSampleSize = calcSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, reqPx)
-    boundsOpts.inJustDecodeBounds = false
-    return runCatching { BitmapFactory.decodeFile(path, boundsOpts) }.getOrNull()
-}
-
-private fun calcSampleSize(width: Int, height: Int, reqPx: Int): Int {
-    var inSampleSize = 1
-    if (width <= 0 || height <= 0) return inSampleSize
-    var halfW = width / 2
-    var halfH = height / 2
-    while (halfW / inSampleSize >= reqPx && halfH / inSampleSize >= reqPx) {
-        inSampleSize *= 2
-    }
-    return inSampleSize
-}
-
+/**
+ * A small, fixed 64dp thumbnail (channel/admin video lists). Shows the tiny preview first, then
+ * the real image once it has been downloaded.
+ *
+ * Phase 1: loading/caching now lives in [TelegramImageLoader] (shared with [com.tgmedia.app.ui.components.PosterImage]);
+ * this Composable only decides what to show. A failed or cancelled load is not remembered as
+ * "already tried", so leaving and reopening this screen (or any later recomposition) retries it.
+ */
 @Composable
 fun ThumbnailImage(
     miniThumbnail: ByteArray?,
     thumbnailFileId: Int,
     modifier: Modifier = Modifier
 ) {
-    var bitmap by remember(thumbnailFileId) {
-        mutableStateOf(ThumbnailCache.getFull(thumbnailFileId))
+    val key = TelegramImageLoader.keyFor(thumbnailFileId, THUMB_PX)
+    var bitmap by remember(key) {
+        mutableStateOf<Bitmap?>(if (thumbnailFileId != 0) TelegramImageLoader.cached(key) else null)
     }
+    var preview by remember(miniThumbnail) { mutableStateOf<Bitmap?>(null) }
 
-    LaunchedEffect(miniThumbnail, thumbnailFileId) {
+    LaunchedEffect(key, miniThumbnail) {
         if (bitmap != null) return@LaunchedEffect
-
-        if (miniThumbnail != null) {
-            val miniKey = miniThumbnail.contentHashCode()
-            val cachedMini = ThumbnailCache.getMini(miniKey)
-            if (cachedMini != null) {
-                bitmap = cachedMini
-            } else {
-                val decoded = withContext(Dispatchers.IO) {
-                    decodeSampledFromBytes(miniThumbnail, THUMB_PX)
-                }
-                if (decoded != null) {
-                    ThumbnailCache.putMini(miniKey, decoded)
-                    if (bitmap == null) bitmap = decoded
-                }
-            }
+        if (preview == null && miniThumbnail != null) {
+            preview = TelegramImageLoader.preview(miniThumbnail)
         }
-
-        if (thumbnailFileId != 0 && ThumbnailCache.markRequested(thumbnailFileId)) {
-            ThumbnailCache.downloadGate.withPermit {
-                TelegramAuth.request(TdApi.DownloadFile(thumbnailFileId, 1, 0, 0, false)) { r ->
-                    if (r is TdApi.File) TdFileStateRegistry.update(r)
-                }
-                val path = TdFileStateRegistry.waitForPath(thumbnailFileId, 15000)
-                if (path != null) {
-                    val full = withContext(Dispatchers.IO) {
-                        decodeSampledFromFile(path, THUMB_PX)
-                    }
-                    if (full != null) {
-                        ThumbnailCache.putFull(thumbnailFileId, full)
-                        bitmap = full
-                    }
-                }
+        if (thumbnailFileId != 0) {
+            val full = TelegramImageLoader.full(thumbnailFileId, THUMB_PX, priority = 1)
+            if (full != null) {
+                bitmap = full
             }
         }
     }
@@ -128,10 +61,10 @@ fun ThumbnailImage(
             .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
     ) {
-        val b = bitmap
-        if (b != null) {
+        val shown = bitmap ?: preview
+        if (shown != null) {
             Image(
-                bitmap = b.asImageBitmap(),
+                bitmap = shown.asImageBitmap(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.size(64.dp)
