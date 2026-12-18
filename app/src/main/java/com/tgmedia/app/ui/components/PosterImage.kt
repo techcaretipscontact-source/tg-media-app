@@ -1,9 +1,6 @@
 package com.tgmedia.app.ui.components
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import java.io.File
-import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -22,42 +19,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.tgmedia.app.telegram.TdFileStateRegistry
-import com.tgmedia.app.telegram.TelegramAuth
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
-import org.drinkless.tdlib.TdApi
-
-private object PosterCache {
-    val bitmaps = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
-    }
-    val gate = Semaphore(3)
-}
-
-private fun decodePosterFile(path: String, reqPx: Int): Bitmap? {
-    val bounds = BitmapFactory.Options()
-    bounds.inJustDecodeBounds = true
-    BitmapFactory.decodeFile(path, bounds)
-    var sample = 1
-    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-        while (bounds.outWidth / (sample * 2) >= reqPx && bounds.outHeight / (sample * 2) >= reqPx) {
-            sample *= 2
-        }
-    }
-    val opts = BitmapFactory.Options()
-    opts.inSampleSize = sample
-    return runCatching { BitmapFactory.decodeFile(path, opts) }.getOrNull()
-}
-
-private fun decodePosterBytes(bytes: ByteArray): Bitmap? =
-    runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+import java.io.File
 
 /**
  * A larger picture for hero banners, posters and cards. Shows the tiny preview first, then the
  * real image once it has been downloaded. The caller sets the size through the modifier.
+ *
+ * Phase 1: all loading/caching now lives in [TelegramImageLoader]; this Composable only decides
+ * what to show.
  */
 @Composable
 fun PosterImage(
@@ -67,45 +36,31 @@ fun PosterImage(
     targetPx: Int = 480,
     corner: Dp = 0.dp,
     contentScale: ContentScale = ContentScale.Crop,
-    // fix2: when a downloaded entry already has the file on disk, show it with no TDLib/network call
+    // set for a downloaded entry that already has the file on disk, so it shows with no TDLib/network call
     localPath: String? = null
 ) {
-    val key = fileId.toString() + "@" + targetPx
-    var bitmap by remember(key) { mutableStateOf<Bitmap?>(if (fileId != 0) PosterCache.bitmaps.get(key) else null) }
+    val key = TelegramImageLoader.keyFor(fileId, targetPx)
+    var bitmap by remember(key) { mutableStateOf<Bitmap?>(if (fileId != 0) TelegramImageLoader.cached(key) else null) }
     var preview by remember(miniThumbnail) { mutableStateOf<Bitmap?>(null) }
 
     LaunchedEffect(key, miniThumbnail, localPath) {
         if (bitmap != null) return@LaunchedEffect
         if (preview == null && miniThumbnail != null) {
-            preview = withContext(Dispatchers.IO) { decodePosterBytes(miniThumbnail) }
+            preview = TelegramImageLoader.preview(miniThumbnail)
         }
         if (localPath != null) {
-            // fix2: have the on-disk path already, skip TDLib entirely
-            val full = withContext(Dispatchers.IO) {
-                if (File(localPath).exists()) decodePosterFile(localPath, targetPx) else null
-            }
+            // already have the on-disk path, skip TDLib entirely
+            val full = if (File(localPath).exists()) TelegramImageLoader.decodeLocalFile(localPath, targetPx) else null
             if (full != null) {
-                PosterCache.bitmaps.put(key, full)
+                TelegramImageLoader.cachePut(key, full)
                 bitmap = full
                 return@LaunchedEffect
             }
         }
         if (fileId != 0) {
-            // fix1: thumbnail wait moved off the UI thread
-            PosterCache.gate.withPermit {
-                val path = withContext(Dispatchers.IO) {
-                    TelegramAuth.request(TdApi.DownloadFile(fileId, 1, 0, 0, false)) { r ->
-                        if (r is TdApi.File) TdFileStateRegistry.update(r)
-                    }
-                    TdFileStateRegistry.waitForPath(fileId, 15000)
-                }
-                if (path != null) {
-                    val full = withContext(Dispatchers.IO) { decodePosterFile(path, targetPx) }
-                    if (full != null) {
-                        PosterCache.bitmaps.put(key, full)
-                        bitmap = full
-                    }
-                }
+            val full = TelegramImageLoader.full(fileId, targetPx, priority = 1)
+            if (full != null) {
+                bitmap = full
             }
         }
     }
