@@ -21,9 +21,11 @@ import kotlinx.coroutines.launch
 import org.drinkless.tdlib.TdApi
 import org.json.JSONArray
 
-enum class DownloadState { Running, Paused, Cancelled, Done }
+// Phase 3: Queued (waiting for a download slot) and Failed (the download request itself errored,
+// see DownloadEntry.failReason) were added alongside the original four states.
+enum class DownloadState { Running, Paused, Cancelled, Done, Queued, Failed }
 
-enum class EnqueueResult { Added, AlreadyQueued, AlreadyDownloaded, Unavailable }
+enum class EnqueueResult { Added, AlreadyQueued, AlreadyDownloaded, Unavailable, NotEnoughSpace }
 
 data class DownloadEntry(
     val messageId: Long,
@@ -50,7 +52,9 @@ data class DownloadEntry(
     // Phase 2: true when this entry's fileId could not be safely re-resolved (for example, an old
     // entry saved before Phase 2 whose chat was never recorded). Only "Remove" is safe for it; the
     // user has to save the episode again to resume or play it.
-    val needsRedownload: Boolean = false
+    val needsRedownload: Boolean = false,
+    // Phase 3: why a Failed download failed, shown on the card instead of a frozen progress bar.
+    val failReason: String? = null
 ) {
     val progress: Float
         get() = if (sizeBytes > 0L) (downloadedBytes.toFloat() / sizeBytes.toFloat()).coerceIn(0f, 1f) else 0f
@@ -87,16 +91,16 @@ fun groupKeyFor(e: DownloadEntry, series: List<SeriesGroup>): Pair<String, Strin
 fun groupEntries(key: String, entries: List<DownloadEntry>, series: List<SeriesGroup>): List<DownloadEntry> {
     val rows = entries.filter { it.state == DownloadState.Done && groupKeyFor(it, series).first == key }
     val group = if (key.startsWith("g_")) series.firstOrNull { "g_" + it.id == key } else null
-    return rows.sortedBy { r ->
-        // Phase 2: prefer the live series order; fall back to the order saved at download time so
-        // a cold, offline start still shows episodes in the right order.
+    // Phase 3: prefer the live, admin-curated episode order; then the order saved at download time;
+    // and only as a last resort, the order the episodes were posted in (ascending messageId), so a
+    // tie never falls back to an arbitrary order.
+    fun rank(r: DownloadEntry): Int {
         val liveIndex = group?.episodeIds?.indexOf(r.messageId) ?: -1
-        when {
-            liveIndex >= 0 -> liveIndex
-            r.episodeOrder >= 0 -> r.episodeOrder
-            else -> Int.MAX_VALUE
-        }
+        if (liveIndex >= 0) return liveIndex
+        if (r.episodeOrder >= 0) return r.episodeOrder
+        return Int.MAX_VALUE
     }
+    return rows.sortedWith(compareBy({ rank(it) }, { it.messageId }))
 }
 
 fun formatBytes(bytes: Long): String {
@@ -127,7 +131,8 @@ private fun DownloadEntity.toDownloadEntry(): DownloadEntry = DownloadEntry(
     downloadedBytes = downloadedBytes,
     localPath = localPath,
     thumbLocalPath = thumbLocalPath,
-    needsRedownload = needsRedownload
+    needsRedownload = needsRedownload,
+    failReason = failReason
 )
 
 private fun DownloadEntry.toEntity(): DownloadEntity = DownloadEntity(
@@ -146,23 +151,31 @@ private fun DownloadEntry.toEntity(): DownloadEntity = DownloadEntity(
     downloadedBytes = downloadedBytes,
     localPath = localPath,
     thumbLocalPath = thumbLocalPath,
-    needsRedownload = needsRedownload
+    needsRedownload = needsRedownload,
+    failReason = failReason
 )
 
 /**
  * Keeps the list of saved videos, starts, pauses and cancels their downloads, and tracks progress.
  * The list is kept in a small on-phone database (Room), so it survives closing the app and a
- * restart no longer loses track of what was already downloaded. A download that was running when
- * the app closed comes back as paused.
+ * restart no longer loses track of what was already downloaded.
  *
  * Phase 2: a TDLib fileId is not guaranteed to stay valid across restarts, so every entry also
  * keeps its chatId, messageId and the file's own uniqueId. Before starting, cancelling, deleting
  * or refreshing an entry whose download is not already finished, the manager re-asks TDLib for the
  * message and checks the uniqueId still matches before trusting the fileId it gets back. A finished
  * download whose file is still on disk never needs any of this - it plays straight from localPath.
+ *
+ * Phase 3: at most [MAX_ACTIVE] downloads run at once; the rest sit as Queued and are promoted
+ * automatically as a slot frees up. A download that was running (not paused by the user) when the
+ * app last closed resumes by itself the next time the app opens, instead of looking stuck.
  */
 object DownloadManager {
     private const val PREFS = "tg_downloads"
+    private const val MAX_ACTIVE = 2
+    // Phase 3: leave this much free space beyond a new download's own size before allowing it.
+    private const val SPACE_MARGIN_BYTES = 100L * 1024 * 1024
+
     // fix1: throttle progress writes per file so a fast download does not flood recomposition
     private val lastProgressMs = HashMap<Int, Long>()
 
@@ -175,18 +188,26 @@ object DownloadManager {
 
     private lateinit var db: TgDatabase
     private lateinit var dao: DownloadDao
+    private var startupHandled = false
 
     fun init(context: Context) {
         if (appContext != null) return
         val app = context.applicationContext
         appContext = app
         prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        db = Room.databaseBuilder(app, TgDatabase::class.java, "tg_media_downloads.db").build()
+        db = Room.databaseBuilder(app, TgDatabase::class.java, "tg_media_downloads.db")
+            .addMigrations(MIGRATION_1_2)
+            .build()
         dao = db.downloadDao()
         scope.launch {
             migrateFromPrefsIfNeeded()
             dao.observeAll().collect { list ->
-                _entries.value = list.map { it.toDownloadEntry() }
+                val mapped = list.map { it.toDownloadEntry() }
+                _entries.value = mapped
+                if (!startupHandled) {
+                    startupHandled = true
+                    autoResumeOnStartup(mapped)
+                }
             }
         }
         scope.launch {
@@ -241,7 +262,8 @@ object DownloadManager {
                                 downloadedBytes = o.optLong("downloadedBytes", 0L),
                                 localPath = localPath,
                                 thumbLocalPath = o.optString("thumbLocalPath", "").ifEmpty { null },
-                                needsRedownload = !finishedOffline
+                                needsRedownload = !finishedOffline,
+                                failReason = null
                             )
                         )
                     }
@@ -256,8 +278,47 @@ object DownloadManager {
         p.edit().putBoolean("migratedToRoom", true).apply()
     }
 
+    /**
+     * Writes an entry both to Room (durable) and straight into the in-memory list (immediately),
+     * so queue/capacity decisions right after this call see the change at once instead of waiting
+     * for Room's own update notification to come back around.
+     */
     private fun persist(entry: DownloadEntry) {
+        val current = _entries.value
+        val idx = current.indexOfFirst { it.messageId == entry.messageId }
+        _entries.value = if (idx >= 0) current.toMutableList().also { it[idx] = entry } else current + entry
         scope.launch { dao.upsert(entry.toEntity()) }
+    }
+
+    private fun activeCount(): Int = _entries.value.count { it.state == DownloadState.Running }
+
+    /** Phase 3: starts the next Queued entries, in episode order, until MAX_ACTIVE slots are full. */
+    private fun promoteQueued() {
+        var free = MAX_ACTIVE - activeCount()
+        if (free <= 0) return
+        val queued = _entries.value.filter { it.state == DownloadState.Queued }
+            .sortedBy { if (it.episodeOrder >= 0) it.episodeOrder else Int.MAX_VALUE }
+        for (e in queued) {
+            if (free <= 0) break
+            resolveAndStart(e)
+            free--
+        }
+    }
+
+    /**
+     * Phase 3: a download that was Running or Queued (i.e. not paused by the user, and not already
+     * finished, cancelled or failed) when the app last closed resumes by itself, up to MAX_ACTIVE at
+     * once; the rest go back to Queued. Runs exactly once, right after the saved list first loads.
+     */
+    private fun autoResumeOnStartup(list: List<DownloadEntry>) {
+        val resumable = list.filter { it.state == DownloadState.Running || it.state == DownloadState.Queued }
+            .sortedBy { if (it.episodeOrder >= 0) it.episodeOrder else Int.MAX_VALUE }
+        var free = MAX_ACTIVE
+        for (entry in resumable) {
+            val runNow = free > 0
+            if (runNow) free--
+            resolveAndStart(entry, forceQueued = !runNow)
+        }
     }
 
     /**
@@ -292,6 +353,40 @@ object DownloadManager {
         return resolved
     }
 
+    /**
+     * Phase 3: resolves fresh ids for [entry] and, once resolved, either starts it (if a slot is
+     * free and [forceQueued] is not set) or leaves it Queued. Shared by the Start button, the
+     * startup auto-resume and the queue's own promotion.
+     */
+    private fun resolveAndStart(entry: DownloadEntry, forceQueued: Boolean = false) {
+        resolveFresh(entry) { resolved ->
+            if (resolved != null) {
+                val nextState = if (!forceQueued && activeCount() < MAX_ACTIVE) {
+                    DownloadState.Running
+                } else {
+                    DownloadState.Queued
+                }
+                val refreshed = entry.copy(
+                    fileId = resolved.videoFileId,
+                    thumbFileId = if (resolved.thumbnailFileId != 0) resolved.thumbnailFileId else entry.thumbFileId,
+                    uniqueId = resolved.uniqueId.ifEmpty { entry.uniqueId },
+                    state = nextState,
+                    needsRedownload = false,
+                    failReason = null
+                )
+                persist(refreshed)
+                if (nextState == DownloadState.Running) {
+                    requestDownload(refreshed.fileId)
+                    if (refreshed.thumbFileId != 0) {
+                        requestThumbDownload(refreshed.thumbFileId)
+                    }
+                }
+            } else {
+                persist(entry.copy(state = DownloadState.Paused, needsRedownload = true))
+            }
+        }
+    }
+
     private fun onFileUpdate(file: TdApi.File) {
         val entry = _entries.value.firstOrNull { it.fileId == file.id } ?: return
         val local = file.local
@@ -313,8 +408,12 @@ object DownloadManager {
         if (newState != entry.state || bytes != entry.downloadedBytes || total != entry.sizeBytes || newLocalPath != entry.localPath) {
             persist(entry.copy(sizeBytes = total, downloadedBytes = bytes, state = newState, localPath = newLocalPath))
         }
-        if (done && entry.thumbFileId != 0) {
-            requestThumbDownload(entry.thumbFileId)
+        if (done) {
+            if (entry.thumbFileId != 0) {
+                requestThumbDownload(entry.thumbFileId)
+            }
+            // Phase 3: this slot is now free, so let the next queued episode start.
+            promoteQueued()
         }
     }
 
@@ -344,28 +443,44 @@ object DownloadManager {
             if (r is TdApi.File) {
                 TdFileStateRegistry.update(r)
                 onFileUpdate(r)
+            } else if (r is TdApi.Error) {
+                // Phase 3: TDLib rejected the request outright (for example, the file is no longer
+                // downloadable) - show why instead of leaving the progress bar frozen.
+                onDownloadFailed(fileId, r.message)
             }
         }
     }
 
-    /** Adds a video to the downloads and starts downloading it. */
+    private fun onDownloadFailed(fileId: Int, reason: String?) {
+        val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
+        persist(entry.copy(state = DownloadState.Failed, failReason = reason?.ifBlank { null } ?: "Download failed"))
+        promoteQueued()
+    }
+
+    /** Adds a video to the downloads and starts (or queues) its download. */
     fun enqueue(fileId: Int, sizeBytes: Long, title: String): EnqueueResult {
         if (fileId == 0) return EnqueueResult.Unavailable
         val known = ChannelRepository.knownItem(fileId) ?: return EnqueueResult.Unavailable
+        if (!known.canBeSaved) return EnqueueResult.Unavailable
         val messageId = known.messageId
         if (messageId == 0L) return EnqueueResult.Unavailable
         val existing = _entries.value.firstOrNull { it.messageId == messageId }
         if (existing != null) {
             return when (existing.state) {
                 DownloadState.Done -> EnqueueResult.AlreadyDownloaded
-                DownloadState.Running -> EnqueueResult.AlreadyQueued
+                DownloadState.Running, DownloadState.Queued -> EnqueueResult.AlreadyQueued
                 else -> {
                     start(existing.fileId.takeIf { it != 0 } ?: fileId)
                     EnqueueResult.Added
                 }
             }
         }
+        val neededBytes = maxOf(sizeBytes, known.sizeBytes)
+        if (neededBytes > 0L && freeBytes() < neededBytes + SPACE_MARGIN_BYTES) {
+            return EnqueueResult.NotEnoughSpace
+        }
         val group = SeriesRepository.series.value.firstOrNull { it.episodeIds.contains(messageId) }
+        val nextState = if (activeCount() < MAX_ACTIVE) DownloadState.Running else DownloadState.Queued
         val entry = DownloadEntry(
             messageId = messageId,
             chatId = ChannelRepository.currentChatId(),
@@ -375,15 +490,17 @@ object DownloadManager {
             groupId = group?.id,
             groupTitle = group?.title,
             episodeOrder = group?.episodeIds?.indexOf(messageId) ?: -1,
-            sizeBytes = maxOf(sizeBytes, known.sizeBytes),
+            sizeBytes = neededBytes,
             durationSec = known.durationSec,
             thumbFileId = known.thumbnailFileId,
-            state = DownloadState.Running,
+            state = nextState,
             downloadedBytes = 0L,
             needsRedownload = false
         )
         persist(entry)
-        requestDownload(fileId)
+        if (nextState == DownloadState.Running) {
+            requestDownload(fileId)
+        }
         if (entry.thumbFileId != 0) {
             requestThumbDownload(entry.thumbFileId)
         }
@@ -392,30 +509,15 @@ object DownloadManager {
 
     fun start(fileId: Int) {
         val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
-        resolveFresh(entry) { resolved ->
-            if (resolved != null) {
-                val refreshed = entry.copy(
-                    fileId = resolved.videoFileId,
-                    thumbFileId = if (resolved.thumbnailFileId != 0) resolved.thumbnailFileId else entry.thumbFileId,
-                    uniqueId = resolved.uniqueId.ifEmpty { entry.uniqueId },
-                    state = DownloadState.Running,
-                    needsRedownload = false
-                )
-                persist(refreshed)
-                requestDownload(refreshed.fileId)
-                if (refreshed.thumbFileId != 0) {
-                    requestThumbDownload(refreshed.thumbFileId)
-                }
-            } else {
-                persist(entry.copy(state = DownloadState.Paused, needsRedownload = true))
-            }
-        }
+        resolveAndStart(entry)
     }
 
     fun pause(fileId: Int) {
         val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
         TelegramAuth.request(TdApi.CancelDownloadFile(fileId, false)) { }
         persist(entry.copy(state = DownloadState.Paused))
+        // Phase 3: pausing a running download frees a slot for a queued one.
+        promoteQueued()
     }
 
     /**
@@ -430,25 +532,33 @@ object DownloadManager {
         }
     }
 
-    /** Stops the download and throws away what was already downloaded. */
-    fun cancel(fileId: Int) {
-        val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
-        cancelThenDelete(fileId)
-        persist(entry.copy(state = DownloadState.Cancelled, downloadedBytes = 0L, localPath = null))
-    }
+    /**
+     * Phase 3: stops the download, deletes any partial file, and removes the item from the list
+     * entirely (the user now confirms this in the UI before it is called).
+     */
+    fun cancel(fileId: Int) = remove(fileId)
 
-    /** Removes a video from the downloads and deletes its file. */
+    /** Removes a video from the downloads and deletes its file (the UI confirms this first). */
     fun remove(fileId: Int) {
         val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
         cancelThenDelete(fileId)
+        _entries.value = _entries.value.filter { it.messageId != entry.messageId }
         scope.launch { dao.deleteByMessageId(entry.messageId) }
+        promoteQueued()
     }
 
     fun removeAll() {
         for (e in _entries.value) {
             cancelThenDelete(e.fileId)
         }
+        _entries.value = emptyList()
         scope.launch { dao.deleteAll() }
+    }
+
+    /** Phase 3: wipes every saved download (TDLib files and the Room list) on logout. */
+    fun clearForLogout() {
+        removeAll()
+        lastProgressMs.clear()
     }
 
     /** Pauses every download that is currently running. */
@@ -465,7 +575,9 @@ object DownloadManager {
      */
     fun resumeAll() {
         for (e in _entries.value) {
-            if (e.state == DownloadState.Paused && !e.needsRedownload) start(e.fileId)
+            if ((e.state == DownloadState.Paused || e.state == DownloadState.Failed) && !e.needsRedownload) {
+                start(e.fileId)
+            }
         }
     }
 
