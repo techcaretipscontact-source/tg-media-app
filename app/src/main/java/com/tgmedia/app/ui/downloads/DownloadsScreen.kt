@@ -122,6 +122,20 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
                             confirmClear = true
                         }
                     )
+                    DropdownMenuItem(
+                        text = { Text("Pause all downloads") },
+                        onClick = {
+                            menuOpen = false
+                            DownloadManager.pauseAll()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Resume all downloads") },
+                        onClick = {
+                            menuOpen = false
+                            DownloadManager.resumeAll()
+                        }
+                    )
                 }
             }
         }
