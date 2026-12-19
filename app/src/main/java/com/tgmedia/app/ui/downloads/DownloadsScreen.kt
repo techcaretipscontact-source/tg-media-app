@@ -257,11 +257,14 @@ private fun ActionPill(label: String, primary: Boolean, modifier: Modifier, onCl
 private fun ActiveCard(entry: DownloadEntry) {
     val look = LocalAppLook.current
     val percent = (entry.progress * 100f).toInt()
-    val status = when (entry.state) {
-        DownloadState.Running -> percent.toString() + "%"
-        DownloadState.Paused -> percent.toString() + "% (paused)"
-        DownloadState.Cancelled -> "Cancelled"
-        DownloadState.Done -> "Downloaded"
+    val status = when {
+        // Phase 2: a stale entry (saved before this update, or whose file no longer matches) can
+        // only be removed and saved again - trying to resume it could grab the wrong video.
+        entry.needsRedownload -> "Needs re-download"
+        entry.state == DownloadState.Running -> percent.toString() + "%"
+        entry.state == DownloadState.Paused -> percent.toString() + "% (paused)"
+        entry.state == DownloadState.Cancelled -> "Cancelled"
+        else -> "Downloaded"
     }
 
     GlassCard(modifier = Modifier.fillMaxWidth()) {
