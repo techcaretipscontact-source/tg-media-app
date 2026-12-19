@@ -68,6 +68,8 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
     val series by SeriesRepository.series.collectAsState()
     var menuOpen by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    // Phase 3: Cancel on an active download now asks first; this holds which one, if any.
+    var confirmCancelFor by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(Unit) { DownloadManager.refreshAll() }
 
@@ -168,13 +170,19 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
                             fraction = if (total > 0L) used.toFloat() / total.toFloat() else 0f,
                             height = 8.dp
                         )
+                        if (entries.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            ActionPill("Clear cache", false, Modifier.fillMaxWidth()) { confirmClear = true }
+                        }
                     }
                 }
             }
 
             if (active.isNotEmpty()) {
                 item(key = "activeTitle") { Heading("Active") }
-                items(active, key = { "a_" + it.fileId }) { e -> ActiveCard(e) }
+                items(active, key = { "a_" + it.messageId }) { e ->
+                    ActiveCard(e) { confirmCancelFor = e.fileId }
+                }
             }
 
             item(key = "doneTitle") { Heading("Downloaded") }
@@ -205,6 +213,24 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
             },
             dismissButton = {
                 TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    val pendingCancelId = confirmCancelFor
+    if (pendingCancelId != null) {
+        AlertDialog(
+            onDismissRequest = { confirmCancelFor = null },
+            title = { Text("Cancel this download?") },
+            text = { Text("Any part already downloaded will be removed and this item will leave the list.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    DownloadManager.cancel(pendingCancelId)
+                    confirmCancelFor = null
+                }) { Text("Cancel download") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmCancelFor = null }) { Text("Keep") }
             }
         )
     }
@@ -268,13 +294,15 @@ private fun ActionPill(label: String, primary: Boolean, modifier: Modifier, onCl
 }
 
 @Composable
-private fun ActiveCard(entry: DownloadEntry) {
+private fun ActiveCard(entry: DownloadEntry, onRequestCancel: () -> Unit) {
     val look = LocalAppLook.current
     val percent = (entry.progress * 100f).toInt()
     val status = when {
         // Phase 2: a stale entry (saved before this update, or whose file no longer matches) can
         // only be removed and saved again - trying to resume it could grab the wrong video.
         entry.needsRedownload -> "Needs re-download"
+        entry.state == DownloadState.Failed -> entry.failReason ?: "Failed"
+        entry.state == DownloadState.Queued -> "Waiting for a download slot"
         entry.state == DownloadState.Running -> percent.toString() + "%"
         entry.state == DownloadState.Paused -> percent.toString() + "% (paused)"
         entry.state == DownloadState.Cancelled -> "Cancelled"
@@ -319,14 +347,18 @@ private fun ActiveCard(entry: DownloadEntry) {
                 when (entry.state) {
                     DownloadState.Running -> {
                         ActionPill("Pause", true, Modifier.weight(1f)) { DownloadManager.pause(entry.fileId) }
-                        ActionPill("Cancel", false, Modifier.weight(1f)) { DownloadManager.cancel(entry.fileId) }
+                        ActionPill("Cancel", false, Modifier.weight(1f), onRequestCancel)
                     }
                     DownloadState.Paused -> {
                         ActionPill("Start", true, Modifier.weight(1f)) { DownloadManager.start(entry.fileId) }
-                        ActionPill("Cancel", false, Modifier.weight(1f)) { DownloadManager.cancel(entry.fileId) }
+                        ActionPill("Cancel", false, Modifier.weight(1f), onRequestCancel)
                     }
-                    DownloadState.Cancelled -> {
+                    DownloadState.Queued -> {
+                        ActionPill("Cancel", false, Modifier.weight(1f), onRequestCancel)
+                    }
+                    DownloadState.Cancelled, DownloadState.Failed -> {
                         ActionPill("Start", true, Modifier.weight(1f)) { DownloadManager.start(entry.fileId) }
+                        ActionPill("Remove", false, Modifier.weight(1f), onRequestCancel)
                     }
                     DownloadState.Done -> {
                     }
