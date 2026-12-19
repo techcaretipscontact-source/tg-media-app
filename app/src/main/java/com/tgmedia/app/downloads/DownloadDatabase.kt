@@ -7,6 +7,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -39,7 +41,10 @@ data class DownloadEntity(
     val thumbLocalPath: String?,
     // true when this entry could not be matched to a real message (e.g. migrated from the old
     // list with no chatId, or the message/file no longer resolves). Shown as "Needs re-download".
-    val needsRedownload: Boolean
+    val needsRedownload: Boolean,
+    // Phase 3: set when a download request itself came back as an error (not just offline/paused),
+    // so the Downloads screen can show why, instead of a frozen progress bar.
+    val failReason: String? = null
 )
 
 @Dao
@@ -63,7 +68,14 @@ interface DownloadDao {
     suspend fun deleteAll()
 }
 
-@Database(entities = [DownloadEntity::class], version = 1, exportSchema = false)
+/** Phase 3: adds the [DownloadEntity.failReason] column without losing any already-saved rows. */
+val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE downloads ADD COLUMN failReason TEXT")
+    }
+}
+
+@Database(entities = [DownloadEntity::class], version = 2, exportSchema = false)
 abstract class TgDatabase : RoomDatabase() {
     abstract fun downloadDao(): DownloadDao
 }
