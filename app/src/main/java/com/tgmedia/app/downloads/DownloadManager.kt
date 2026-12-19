@@ -418,28 +418,55 @@ object DownloadManager {
         persist(entry.copy(state = DownloadState.Paused))
     }
 
+    /**
+     * Cancels a download, then deletes the file. The delete is only sent once TDLib has confirmed
+     * the cancel, because deleting an active download right away (two requests fired at once, with
+     * no guarantee which one TDLib finishes first) could be rejected and leave the partial file on
+     * disk - which is what was happening before this fix.
+     */
+    private fun cancelThenDelete(fileId: Int) {
+        TelegramAuth.request(TdApi.CancelDownloadFile(fileId, false)) {
+            TelegramAuth.request(TdApi.DeleteFile(fileId)) { }
+        }
+    }
+
     /** Stops the download and throws away what was already downloaded. */
     fun cancel(fileId: Int) {
         val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
-        TelegramAuth.request(TdApi.CancelDownloadFile(fileId, false)) { }
-        TelegramAuth.request(TdApi.DeleteFile(fileId)) { }
+        cancelThenDelete(fileId)
         persist(entry.copy(state = DownloadState.Cancelled, downloadedBytes = 0L, localPath = null))
     }
 
     /** Removes a video from the downloads and deletes its file. */
     fun remove(fileId: Int) {
         val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
-        TelegramAuth.request(TdApi.CancelDownloadFile(fileId, false)) { }
-        TelegramAuth.request(TdApi.DeleteFile(fileId)) { }
+        cancelThenDelete(fileId)
         scope.launch { dao.deleteByMessageId(entry.messageId) }
     }
 
     fun removeAll() {
         for (e in _entries.value) {
-            TelegramAuth.request(TdApi.CancelDownloadFile(e.fileId, false)) { }
-            TelegramAuth.request(TdApi.DeleteFile(e.fileId)) { }
+            cancelThenDelete(e.fileId)
         }
         scope.launch { dao.deleteAll() }
+    }
+
+    /** Pauses every download that is currently running. */
+    fun pauseAll() {
+        for (e in _entries.value) {
+            if (e.state == DownloadState.Running) pause(e.fileId)
+        }
+    }
+
+    /**
+     * Resumes every paused download. Entries marked [DownloadEntry.needsRedownload] are skipped -
+     * they could not be safely matched back to a real file, so they need the user to save that
+     * episode again rather than a plain resume.
+     */
+    fun resumeAll() {
+        for (e in _entries.value) {
+            if (e.state == DownloadState.Paused && !e.needsRedownload) start(e.fileId)
+        }
     }
 
     /** Checks every saved file against what is really on the phone. */
