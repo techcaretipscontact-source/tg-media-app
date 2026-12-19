@@ -3,6 +3,8 @@ package com.tgmedia.app.telegram
 import android.content.Context
 import android.os.Build
 import com.tgmedia.app.BuildConfig
+import com.tgmedia.app.downloads.DownloadManager
+import com.tgmedia.app.player.PlaybackPositionStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -169,6 +171,10 @@ object TelegramAuth {
     fun logout() {
         _error.value = null
         ChannelRepository.reset()
+        // Phase 3: a saved download, its playback position or thumbnail belongs to this login's
+        // session, so clear all of it rather than leaving stale entries behind for the next login.
+        DownloadManager.clearForLogout()
+        PlaybackPositionStore.clearAll()
         send(TdApi.LogOut())
     }
 }
