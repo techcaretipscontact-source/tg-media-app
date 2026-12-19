@@ -43,4 +43,10 @@ object PlaybackPositionStore {
         }
         e.apply()
     }
+
+    /** Phase 3: wipes every remembered resume position, used on logout. */
+    fun clearAll() {
+        if (!::prefs.isInitialized) return
+        prefs.edit().clear().apply()
+    }
 }
