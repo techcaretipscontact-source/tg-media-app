@@ -188,7 +188,7 @@ fun StreamingPlayerScreen(
                     .createMediaSource(Media3Item.fromUri(Uri.parse("tdlib://file/" + fileId)))
                 setMediaSource(mediaSource)
             }
-            val resumeAt = PlaybackPositionStore.get(fileId)
+            val resumeAt = PlaybackPositionStore.get(current.messageId, fileId)
             if (resumeAt > 0) seekTo(resumeAt)
             prepare()
             playWhenReady = true
@@ -197,7 +197,7 @@ fun StreamingPlayerScreen(
 
     DisposableEffect(exoPlayer) {
         onDispose {
-            PlaybackPositionStore.save(fileId, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            PlaybackPositionStore.save(current.messageId, fileId, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
             exoPlayer.release()
         }
     }
@@ -216,7 +216,7 @@ fun StreamingPlayerScreen(
     LaunchedEffect(exoPlayer) {
         while (true) {
             delay(5000)
-            PlaybackPositionStore.save(fileId, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            PlaybackPositionStore.save(current.messageId, fileId, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
         }
     }
 
