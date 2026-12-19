@@ -198,6 +198,7 @@ class MainActivity : ComponentActivity() {
                                 EnqueueResult.AlreadyQueued -> "Already downloading"
                                 EnqueueResult.AlreadyDownloaded -> "Already downloaded"
                                 EnqueueResult.Unavailable -> "This video cannot be saved"
+                                EnqueueResult.NotEnoughSpace -> "Not enough storage space"
                             }
                             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                         }
