@@ -351,8 +351,8 @@ object DownloadManager {
     /** Adds a video to the downloads and starts downloading it. */
     fun enqueue(fileId: Int, sizeBytes: Long, title: String): EnqueueResult {
         if (fileId == 0) return EnqueueResult.Unavailable
-        val known = ChannelRepository.knownItem(fileId)
-        val messageId = known?.messageId ?: 0L
+        val known = ChannelRepository.knownItem(fileId) ?: return EnqueueResult.Unavailable
+        val messageId = known.messageId
         if (messageId == 0L) return EnqueueResult.Unavailable
         val existing = _entries.value.firstOrNull { it.messageId == messageId }
         if (existing != null) {
