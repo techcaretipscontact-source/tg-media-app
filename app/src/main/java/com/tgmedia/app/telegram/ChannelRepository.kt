@@ -21,7 +21,10 @@ data class MediaItem(
     val miniThumbnail: ByteArray?,
     val thumbnailFileId: Int,
     // fix2: set for a downloaded entry so the player can read the file straight from disk
-    val localPath: String? = null
+    val localPath: String? = null,
+    // Phase 2: the video/photo file's own stable id (TdApi.File.remote.uniqueId), used to check
+    // a saved download still points at the same real file before it is reused or overwritten.
+    val uniqueId: String = ""
 )
 
 sealed interface ChannelState {
@@ -251,6 +254,12 @@ object ChannelRepository {
     /** A video the app has already seen, found by its file id. */
     fun knownItem(fileId: Int): MediaItem? = knownItems[fileId]
 
+    /** The single media channel's chat id, once connected this session (0 if not yet known). */
+    fun currentChatId(): Long = chatId
+
+    /** Phase 2: turns a TdApi.Message (from GetMessage/GetMessageLocally) back into a MediaItem. */
+    fun itemFromMessage(m: TdApi.Message): MediaItem? = toItemRaw(m)
+
     private fun toItem(m: TdApi.Message): MediaItem? {
         val item = toItemRaw(m)
         if (item != null && item.videoFileId != 0) {
@@ -273,7 +282,8 @@ object ChannelRepository {
                 videoFileId = c.video?.video?.id ?: 0,
                 photoFileId = 0,
                 miniThumbnail = c.video?.minithumbnail?.data,
-                thumbnailFileId = c.video?.thumbnail?.file?.id ?: 0
+                thumbnailFileId = c.video?.thumbnail?.file?.id ?: 0,
+                uniqueId = c.video?.video?.remote?.uniqueId ?: ""
             )
             is TdApi.MessagePhoto -> {
                 val sizes = c.photo?.sizes
