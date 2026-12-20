@@ -66,6 +66,7 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
     val look = LocalAppLook.current
     val entries by DownloadManager.entries.collectAsState()
     val series by SeriesRepository.series.collectAsState()
+    val wifiOnly by DownloadManager.wifiOnly.collectAsState()
     var menuOpen by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     // Phase 3: Cancel on an active download now asks first; this holds which one, if any.
@@ -136,6 +137,15 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
                         onClick = {
                             menuOpen = false
                             DownloadManager.resumeAll()
+                        }
+                    )
+                    // Phase 4: while on, a running download is queued instead of using mobile
+                    // data, and resumes by itself the moment Wi-Fi is back - no extra tap needed.
+                    DropdownMenuItem(
+                        text = { Text(if (wifiOnly) "Wi-Fi only: On" else "Wi-Fi only: Off") },
+                        onClick = {
+                            menuOpen = false
+                            DownloadManager.setWifiOnly(!wifiOnly)
                         }
                     )
                 }
