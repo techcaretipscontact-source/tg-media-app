@@ -1,11 +1,16 @@
 package com.tgmedia.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
@@ -139,12 +144,22 @@ private fun Screen.bottomSpace(): Dp = when (this) {
 private val PLAYER_EASE = CubicBezierEasing(0.22f, 0.9f, 0.3f, 1f)
 
 class MainActivity : ComponentActivity() {
+    // Phase 4: on Android 13+ a foreground service's notification stays invisible until this
+    // permission is granted - the service still runs either way, so this is only ever cosmetic.
+    private val requestNotificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         ThemeStore.init(applicationContext)
         DownloadManager.init(applicationContext)
         TelegramAuth.start(this)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         setContent {
             TGMediaTheme {
                 val look = LocalAppLook.current
