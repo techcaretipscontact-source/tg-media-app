@@ -2,6 +2,10 @@ package com.tgmedia.app.downloads
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.StatFs
 import androidx.room.Room
 import com.tgmedia.app.series.SeriesGroup
@@ -182,19 +186,42 @@ object DownloadManager {
     private val _entries = MutableStateFlow<List<DownloadEntry>>(emptyList())
     val entries: StateFlow<List<DownloadEntry>> = _entries.asStateFlow()
 
+    // Phase 4: "Wi-Fi only" - persisted in the same prefs file as the old (now-migrated) entry list.
+    private val _wifiOnly = MutableStateFlow(false)
+    val wifiOnly: StateFlow<Boolean> = _wifiOnly.asStateFlow()
+
     private var prefs: SharedPreferences? = null
     private var appContext: Context? = null
+    private var connectivityManager: ConnectivityManager? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private lateinit var db: TgDatabase
     private lateinit var dao: DownloadDao
     private var startupHandled = false
 
+    // Phase 4: whenever the allowed network is lost (Wi-Fi only is on and Wi-Fi drops) every
+    // Running entry is cancelled and moved back to Queued, instead of Paused, so it starts
+    // itself again - with no action from the user - the moment Wi-Fi comes back.
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            onNetworkMaybeChanged()
+        }
+
+        override fun onLost(network: Network) {
+            onNetworkMaybeChanged()
+        }
+
+        override fun onAvailable(network: Network) {
+            onNetworkMaybeChanged()
+        }
+    }
+
     fun init(context: Context) {
         if (appContext != null) return
         val app = context.applicationContext
         appContext = app
         prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        _wifiOnly.value = prefs?.getBoolean("wifiOnly", false) ?: false
         db = Room.databaseBuilder(app, TgDatabase::class.java, "tg_media_downloads.db")
             .addMigrations(MIGRATION_1_2)
             .build()
@@ -204,6 +231,7 @@ object DownloadManager {
             dao.observeAll().collect { list ->
                 val mapped = list.map { it.toDownloadEntry() }
                 _entries.value = mapped
+                syncForegroundService()
                 if (!startupHandled) {
                     startupHandled = true
                     autoResumeOnStartup(mapped)
@@ -215,6 +243,59 @@ object DownloadManager {
                 onFileUpdate(f)
                 onThumbFileUpdate(f)
             }
+        }
+        connectivityManager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        runCatching {
+            connectivityManager?.registerNetworkCallback(
+                NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build(),
+                networkCallback
+            )
+        }
+    }
+
+    /** Phase 4: shows/updates or hides the download-progress notification to match the list. */
+    private fun syncForegroundService() {
+        appContext?.let { DownloadForegroundService.sync(it, _entries.value) }
+    }
+
+    /** Phase 4: true when the current network satisfies the Wi-Fi only setting (always true if it is off). */
+    private fun networkAllowed(): Boolean {
+        if (!_wifiOnly.value) return true
+        val cm = connectivityManager ?: return true
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    private fun onNetworkMaybeChanged() {
+        if (networkAllowed()) {
+            promoteQueued()
+        } else if (_wifiOnly.value) {
+            pauseForNetwork()
+        }
+    }
+
+    /** Phase 4: cancels every Running download and re-queues it, without touching anything else. */
+    private fun pauseForNetwork() {
+        for (e in _entries.value) {
+            if (e.state == DownloadState.Running) {
+                TelegramAuth.request(TdApi.CancelDownloadFile(e.fileId, false)) { }
+                persist(e.copy(state = DownloadState.Queued))
+            }
+        }
+    }
+
+    /** Settings toggle: when turned on, any download not on Wi-Fi is queued until Wi-Fi returns. */
+    fun setWifiOnly(enabled: Boolean) {
+        _wifiOnly.value = enabled
+        prefs?.edit()?.putBoolean("wifiOnly", enabled)?.apply()
+        if (enabled && !networkAllowed()) {
+            pauseForNetwork()
+        } else if (!enabled) {
+            promoteQueued()
         }
     }
 
@@ -287,13 +368,19 @@ object DownloadManager {
         val current = _entries.value
         val idx = current.indexOfFirst { it.messageId == entry.messageId }
         _entries.value = if (idx >= 0) current.toMutableList().also { it[idx] = entry } else current + entry
+        syncForegroundService()
         scope.launch { dao.upsert(entry.toEntity()) }
     }
 
     private fun activeCount(): Int = _entries.value.count { it.state == DownloadState.Running }
 
-    /** Phase 3: starts the next Queued entries, in episode order, until MAX_ACTIVE slots are full. */
+    /**
+     * Phase 3: starts the next Queued entries, in episode order, until MAX_ACTIVE slots are full.
+     * Phase 4: does nothing at all while Wi-Fi only is on and there is no Wi-Fi - the entries
+     * simply stay Queued until [onNetworkMaybeChanged] calls this again once Wi-Fi returns.
+     */
     private fun promoteQueued() {
+        if (!networkAllowed()) return
         var free = MAX_ACTIVE - activeCount()
         if (free <= 0) return
         val queued = _entries.value.filter { it.state == DownloadState.Queued }
@@ -313,7 +400,9 @@ object DownloadManager {
     private fun autoResumeOnStartup(list: List<DownloadEntry>) {
         val resumable = list.filter { it.state == DownloadState.Running || it.state == DownloadState.Queued }
             .sortedBy { if (it.episodeOrder >= 0) it.episodeOrder else Int.MAX_VALUE }
-        var free = MAX_ACTIVE
+        // Phase 4: if Wi-Fi only is on and there is no Wi-Fi right now, nothing resumes - every
+        // entry goes back to Queued and waits for the network callback once Wi-Fi is back.
+        var free = if (networkAllowed()) MAX_ACTIVE else 0
         for (entry in resumable) {
             val runNow = free > 0
             if (runNow) free--
@@ -361,7 +450,7 @@ object DownloadManager {
     private fun resolveAndStart(entry: DownloadEntry, forceQueued: Boolean = false) {
         resolveFresh(entry) { resolved ->
             if (resolved != null) {
-                val nextState = if (!forceQueued && activeCount() < MAX_ACTIVE) {
+                val nextState = if (!forceQueued && activeCount() < MAX_ACTIVE && networkAllowed()) {
                     DownloadState.Running
                 } else {
                     DownloadState.Queued
@@ -480,7 +569,7 @@ object DownloadManager {
             return EnqueueResult.NotEnoughSpace
         }
         val group = SeriesRepository.series.value.firstOrNull { it.episodeIds.contains(messageId) }
-        val nextState = if (activeCount() < MAX_ACTIVE) DownloadState.Running else DownloadState.Queued
+        val nextState = if (activeCount() < MAX_ACTIVE && networkAllowed()) DownloadState.Running else DownloadState.Queued
         val entry = DownloadEntry(
             messageId = messageId,
             chatId = ChannelRepository.currentChatId(),
@@ -543,6 +632,7 @@ object DownloadManager {
         val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
         cancelThenDelete(fileId)
         _entries.value = _entries.value.filter { it.messageId != entry.messageId }
+        syncForegroundService()
         scope.launch { dao.deleteByMessageId(entry.messageId) }
         promoteQueued()
     }
@@ -552,6 +642,7 @@ object DownloadManager {
             cancelThenDelete(e.fileId)
         }
         _entries.value = emptyList()
+        syncForegroundService()
         scope.launch { dao.deleteAll() }
     }
 
