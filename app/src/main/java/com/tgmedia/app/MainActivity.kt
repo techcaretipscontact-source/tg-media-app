@@ -86,7 +86,11 @@ sealed class Screen {
         val seriesId: String,
         val items: List<MediaItem>,
         val startIndex: Int,
-        val backTo: Screen
+        val backTo: Screen,
+        // The group's own title (shown above the episode chips) and whether these items came
+        // from Downloads (offline - hides the suggestions grid).
+        val groupTitle: String? = null,
+        val offline: Boolean = false
     ) : Screen()
     data object Downloads : Screen()
     data object Me : Screen()
@@ -165,6 +169,7 @@ class MainActivity : ComponentActivity() {
                 val look = LocalAppLook.current
                 Scaffold(modifier = Modifier.fillMaxSize(), containerColor = look.bg) { padding ->
                     val auth by TelegramAuth.state.collectAsState()
+                    val allSeries by SeriesRepository.series.collectAsState()
                     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
                     var lastTab by remember { mutableStateOf(MainTab.Home) }
 
@@ -200,7 +205,14 @@ class MainActivity : ComponentActivity() {
                                     } else {
                                         playable.indexOfFirst { it.messageId == startId }.coerceAtLeast(0)
                                     }
-                                    screen = Screen.StreamEpisodes(group.id, playable, index, backTo)
+                                    screen = Screen.StreamEpisodes(
+                                        seriesId = group.id,
+                                        items = playable,
+                                        startIndex = index,
+                                        backTo = backTo,
+                                        groupTitle = group.title,
+                                        offline = false
+                                    )
                                 }
                             }
                         }
@@ -282,7 +294,15 @@ class MainActivity : ComponentActivity() {
                                         seriesId = s.id,
                                         onBack = { screen = Screen.Home },
                                         onPlayEpisodes = { items, startIndex ->
-                                            screen = Screen.StreamEpisodes(s.id, items, startIndex, Screen.Series(s.id))
+                                            val title = allSeries.firstOrNull { it.id == s.id }?.title
+                                            screen = Screen.StreamEpisodes(
+                                                seriesId = s.id,
+                                                items = items,
+                                                startIndex = startIndex,
+                                                backTo = Screen.Series(s.id),
+                                                groupTitle = title,
+                                                offline = false
+                                            )
                                         },
                                         onSaveOffline = saveOffline,
                                         modifier = bottom
@@ -292,7 +312,11 @@ class MainActivity : ComponentActivity() {
                                             items = s.items,
                                             startIndex = s.startIndex,
                                             onBack = { screen = s.backTo },
-                                            modifier = Modifier
+                                            modifier = Modifier,
+                                            groupId = s.seriesId,
+                                            groupTitle = s.groupTitle,
+                                            offline = s.offline,
+                                            onOpenGroup = { id -> screen = Screen.Series(id) }
                                         )
                                     }
                                     is Screen.Downloads -> DownloadsScreen(
@@ -302,8 +326,15 @@ class MainActivity : ComponentActivity() {
                                     is Screen.DownloadedGroup -> DownloadedGroupScreen(
                                         groupKey = s.key,
                                         onBack = { screen = Screen.Downloads },
-                                        onPlay = { items, startIndex ->
-                                            screen = Screen.StreamEpisodes(s.key, items, startIndex, Screen.DownloadedGroup(s.key))
+                                        onPlay = { items, startIndex, title ->
+                                            screen = Screen.StreamEpisodes(
+                                                seriesId = s.key,
+                                                items = items,
+                                                startIndex = startIndex,
+                                                backTo = Screen.DownloadedGroup(s.key),
+                                                groupTitle = title,
+                                                offline = true
+                                            )
                                         },
                                         modifier = bottom
                                     )
