@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.net.Uri
 import java.io.File as JFile
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -15,13 +16,19 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,6 +36,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Pause
@@ -36,9 +44,9 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,7 +68,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -73,12 +85,21 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.ui.PlayerView
 import com.tgmedia.app.player.PlaybackPositionStore
 import com.tgmedia.app.player.TelegramDataSource
+import com.tgmedia.app.series.SeriesGroup
+import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.telegram.MediaItem
+import com.tgmedia.app.ui.components.PosterImage
+import com.tgmedia.app.ui.components.TouchKind
+import com.tgmedia.app.ui.components.glassPressable
+import com.tgmedia.app.ui.components.plainClickable
+import com.tgmedia.app.ui.components.pressableTile
+import com.tgmedia.app.ui.components.rubberBand
+import com.tgmedia.app.ui.home.SectionTitle
+import com.tgmedia.app.ui.home.rememberCover
+import com.tgmedia.app.ui.theme.LocalAppLook
 import kotlinx.coroutines.delay
 
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
-
-private enum class SettingsTab { SPEED, QUALITY, AUDIO }
 
 private fun formatTime(ms: Long): String {
     if (ms < 0) return "0:00"
@@ -89,12 +110,28 @@ private fun formatTime(ms: Long): String {
     return if (h > 0) String.format("%d:%02d:%02d", h, m, s) else String.format("%d:%02d", m, s)
 }
 
+/** One episode's chip: its item, its position in [items] (= group/episode order), its badge season and its chip label. */
+private data class EpisodeChipInfo(
+    val mediaItem: MediaItem,
+    val itemIndex: Int,
+    val season: Int?,
+    val label: String
+)
+
 @Composable
 fun StreamingPlayerScreen(
     items: List<MediaItem>,
     startIndex: Int,
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // The group these episodes belong to (null for a plain single-video stream with no group,
+    // e.g. played from Search or the admin video list - that case keeps only the player, no
+    // group page below it).
+    groupId: String? = null,
+    groupTitle: String? = null,
+    // true when these items came from Downloads (offline): suggestions are hidden in that case.
+    offline: Boolean = false,
+    onOpenGroup: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -102,6 +139,8 @@ fun StreamingPlayerScreen(
     var index by remember { mutableStateOf(startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))) }
     val current = items.getOrNull(index)
     val overrides by ConfigRepository.overrides.collectAsState()
+    val badges by SeriesRepository.badges.collectAsState()
+    val allGroups by SeriesRepository.series.collectAsState()
 
     var playerError by remember { mutableStateOf<String?>(null) }
     var isBuffering by remember { mutableStateOf(true) }
@@ -110,7 +149,6 @@ fun StreamingPlayerScreen(
     var isLocked by remember { mutableStateOf(false) }
     var speed by remember { mutableStateOf(1f) }
     var settingsOpen by remember { mutableStateOf(false) }
-    var settingsTab by remember { mutableStateOf(SettingsTab.SPEED) }
     var controlsVisible by remember { mutableStateOf(true) }
     var brightnessHint by remember { mutableStateOf<Float?>(null) }
     var volumeHint by remember { mutableStateOf<Int?>(null) }
@@ -124,6 +162,12 @@ fun StreamingPlayerScreen(
     var bufferedMs by remember { mutableStateOf(0L) }
     var isDraggingSeek by remember { mutableStateOf(false) }
     var dragPositionMs by remember { mutableStateOf(0L) }
+
+    // Pressing Back while fullscreen exits fullscreen first, instead of leaving this whole screen
+    // (which would strand the activity's orientation lock - see the DisposableEffect below too).
+    BackHandler(enabled = isFullscreen) {
+        isFullscreen = false
+    }
 
     PlaybackPositionStore.init(context)
 
@@ -149,6 +193,9 @@ fun StreamingPlayerScreen(
             if (w != null) {
                 WindowCompat.getInsetsController(w, w.decorView).show(WindowInsetsCompat.Type.systemBars())
             }
+            // fix3: always leave orientation sane when this screen goes away, even if it is
+            // disposed while still fullscreen (e.g. a Back that skipped straight past this screen).
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 
@@ -158,6 +205,15 @@ fun StreamingPlayerScreen(
             Text("No video to play.")
         }
         return
+    }
+
+    // fix: clear the previous episode's error/buffering state as soon as we switch to a new one
+    // (by chip, by season, by Next or by auto-advance at the end) - whatever it is replaced with
+    // starts clean instead of showing the old error.
+    LaunchedEffect(current.messageId) {
+        playerError = null
+        isBuffering = true
+        settingsOpen = false
     }
 
     val fileId = current.videoFileId
@@ -170,6 +226,8 @@ fun StreamingPlayerScreen(
                 override fun onPlaybackStateChanged(state: Int) {
                     isBuffering = state == Player.STATE_BUFFERING
                     if (state == Player.STATE_ENDED && index < items.size - 1) {
+                        // Next-episode auto-play follows the same order as items, which is the
+                        // same order the episode chips are built from.
                         index += 1
                     }
                 }
@@ -237,6 +295,37 @@ fun StreamingPlayerScreen(
         positionMs = target
     }
 
+    fun playEpisode(newIndex: Int) {
+        if (newIndex in items.indices) {
+            index = newIndex
+        }
+    }
+
+    // --- Episode chips + season filter, built straight from `items` and the admin's badges. ---
+    val episodeInfos = remember(items, badges) {
+        items.mapIndexed { idx, item ->
+            val badge = badges[item.messageId]
+            val label = (badge?.episode ?: (idx + 1)).let { n -> if (n < 10) "0" + n else n.toString() }
+            EpisodeChipInfo(item, idx, badge?.season, label)
+        }
+    }
+    val seasons = remember(episodeInfos) { episodeInfos.mapNotNull { it.season }.distinct().sorted() }
+    val showSeasonDropdown = seasons.size >= 2
+    var selectedSeason by remember(items) {
+        mutableStateOf(episodeInfos.getOrNull(startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)))?.season)
+    }
+    val visibleChips = if (selectedSeason == null) episodeInfos else episodeInfos.filter { it.season == selectedSeason }
+
+    // --- Suggestions: other groups of the same kind, current group excluded, hidden offline. ---
+    val currentGroup = remember(groupId, allGroups) { allGroups.firstOrNull { it.id == groupId } }
+    val suggestions = remember(currentGroup, allGroups, offline) {
+        if (offline || currentGroup == null) {
+            emptyList()
+        } else {
+            allGroups.filter { it.kind == currentGroup.kind && it.id != currentGroup.id }
+        }
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         Box(
             modifier = if (isFullscreen) Modifier.fillMaxSize().background(Color.Black)
@@ -262,7 +351,9 @@ fun StreamingPlayerScreen(
             } else {
                 AndroidView(
                     modifier = Modifier.fillMaxSize()
-                        .pointerInput(isLocked) {
+                        // fix2: keyed on exoPlayer too, so a stale closure from the previous
+                        // (already released) player can never handle a gesture after a switch.
+                        .pointerInput(isLocked, exoPlayer) {
                             detectTapGestures(
                                 onPress = {
                                     tryAwaitRelease()
@@ -507,50 +598,20 @@ fun StreamingPlayerScreen(
                                 .clickable(enabled = true) { }
                                 .padding(16.dp)
                         ) {
-                            Text("Settings", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                            Text("Speed", color = Color.White, style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.height(12.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                                Text(
-                                    "Speed",
-                                    color = if (settingsTab == SettingsTab.SPEED) Color.White else Color.Gray,
-                                    modifier = Modifier.clickable { settingsTab = SettingsTab.SPEED }
-                                )
-                                Text(
-                                    "Quality",
-                                    color = if (settingsTab == SettingsTab.QUALITY) Color.White else Color.Gray,
-                                    modifier = Modifier.clickable { settingsTab = SettingsTab.QUALITY }
-                                )
-                                Text(
-                                    "Audio",
-                                    color = if (settingsTab == SettingsTab.AUDIO) Color.White else Color.Gray,
-                                    modifier = Modifier.clickable { settingsTab = SettingsTab.AUDIO }
-                                )
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            when (settingsTab) {
-                                SettingsTab.SPEED -> Column {
-                                    SPEEDS.forEach { sp ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth()
-                                                .clickable { speed = sp; isFastForward = false; exoPlayer.setPlaybackSpeed(sp) }
-                                                .padding(vertical = 8.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text(sp.toString() + "x", color = Color.White)
-                                            if (sp == speed) Text("✓", color = Color.White)
-                                        }
+                            Column {
+                                SPEEDS.forEach { sp ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .clickable { speed = sp; isFastForward = false; exoPlayer.setPlaybackSpeed(sp) }
+                                            .padding(vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(sp.toString() + "x", color = Color.White)
+                                        if (sp == speed) Text("✓", color = Color.White)
                                     }
                                 }
-                                SettingsTab.QUALITY -> Text(
-                                    "Coming soon",
-                                    color = Color.Gray,
-                                    modifier = Modifier.padding(vertical = 24.dp)
-                                )
-                                SettingsTab.AUDIO -> Text(
-                                    "Coming soon",
-                                    color = Color.Gray,
-                                    modifier = Modifier.padding(vertical = 24.dp)
-                                )
                             }
                         }
                     }
@@ -558,28 +619,157 @@ fun StreamingPlayerScreen(
             }
         }
 
-        if (!isFullscreen) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+        if (!isFullscreen && groupId != null) {
+            val look = LocalAppLook.current
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f).rubberBand(),
+                contentPadding = PaddingValues(top = 16.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                TextButton(onClick = onBack) { Text("Back") }
-                Row {
-                    IconButton(onClick = { index = (index - 1).coerceAtLeast(0) }, enabled = index > 0) {
-                        Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous")
+                if (!groupTitle.isNullOrBlank()) {
+                    item(key = "groupTitle") {
+                        Text(
+                            text = groupTitle,
+                            color = look.text,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        )
                     }
-                    IconButton(onClick = { index = (index + 1).coerceAtMost(items.size - 1) }, enabled = index < items.size - 1) {
-                        Icon(Icons.Filled.SkipNext, contentDescription = "Next")
+                }
+                if (showSeasonDropdown) {
+                    item(key = "seasonDropdown") {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                            SeasonDropdown(
+                                seasons = seasons,
+                                selected = selectedSeason,
+                                onSelect = { selectedSeason = it }
+                            )
+                        }
+                    }
+                }
+                item(key = "episodeChips") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item(key = "chip_all") {
+                            EpisodeChip(label = "All", selected = selectedSeason == null) {
+                                selectedSeason = null
+                            }
+                        }
+                        items(visibleChips, key = { it.mediaItem.messageId }) { info ->
+                            EpisodeChip(
+                                label = info.label,
+                                selected = info.mediaItem.messageId == current.messageId
+                            ) {
+                                playEpisode(info.itemIndex)
+                            }
+                        }
+                    }
+                }
+                if (suggestions.isNotEmpty()) {
+                    item(key = "suggestionsTitle") { SectionTitle("You may also like") }
+                    itemsIndexed(suggestions.chunked(3), key = { rowIndex, _ -> "sugRow" + rowIndex }) { _, rowGroups ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            rowGroups.forEach { g ->
+                                SuggestionPosterCard(
+                                    group = g,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { onOpenGroup(g.id) }
+                                )
+                            }
+                            repeat(3 - rowGroups.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
-            Text(
-                "Episode " + (index + 1) + " of " + items.size,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
         }
+    }
+}
+
+@Composable
+private fun SeasonDropdown(seasons: List<Int>, selected: Int?, onSelect: (Int) -> Unit) {
+    val look = LocalAppLook.current
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            modifier = Modifier
+                .glassPressable(look.radius, TouchKind.Row, onClick = { expanded = true })
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = selected?.let { "Season " + it } ?: "All seasons",
+                color = look.text,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(Modifier.size(6.dp))
+            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Choose season", tint = look.text)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            seasons.forEach { s ->
+                DropdownMenuItem(
+                    text = { Text("Season " + s) },
+                    onClick = {
+                        expanded = false
+                        onSelect(s)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val look = LocalAppLook.current
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) look.accent else look.text.copy(alpha = 0.08f))
+            .plainClickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) look.onAccent else look.text,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+        )
+    }
+}
+
+/** Poster + title only, used for the "same kind" suggestions grid below the episode chips. */
+@Composable
+private fun SuggestionPosterCard(group: SeriesGroup, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val look = LocalAppLook.current
+    val cover = rememberCover(group)
+    Column(modifier = modifier.pressableTile(onClick = onClick)) {
+        PosterImage(
+            miniThumbnail = cover.mini,
+            fileId = cover.fileId,
+            modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
+            targetPx = 400,
+            corner = 14.dp
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = group.title,
+            color = look.text,
+            fontSize = 12.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -592,32 +782,42 @@ private fun SeekBar(
     onSeekFinished: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // fix1: pointerInput(Unit) below is only ever created once, so without this its gesture
+    // handlers would keep calling the very first onSeekStart/onSeekChange/onSeekFinished lambdas
+    // forever - closed over whatever duration/player existed at that first composition. That is
+    // why the first touch could seek to 0:00 (duration not loaded yet) and why, after switching
+    // episodes, a drag could still call seekTo on the old, released player. rememberUpdatedState
+    // keeps these pointing at the latest lambdas (latest duration, latest player) on every touch.
+    val currentOnSeekStart by rememberUpdatedState(onSeekStart)
+    val currentOnSeekChange by rememberUpdatedState(onSeekChange)
+    val currentOnSeekFinished by rememberUpdatedState(onSeekFinished)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(24.dp)
             .pointerInput(Unit) {
-                var lastFrac = playedFraction
+                var lastFrac = 0f
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         lastFrac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        onSeekStart()
-                        onSeekChange(lastFrac)
+                        currentOnSeekStart()
+                        currentOnSeekChange(lastFrac)
                     },
-                    onDragEnd = { onSeekFinished(lastFrac) },
+                    onDragEnd = { currentOnSeekFinished(lastFrac) },
                     onDragCancel = { },
                     onHorizontalDrag = { change, _ ->
                         lastFrac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        onSeekChange(lastFrac)
+                        currentOnSeekChange(lastFrac)
                     }
                 )
             }
             .pointerInput(Unit) {
                 detectTapGestures(onTap = { offset ->
                     val f = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                    onSeekStart()
-                    onSeekChange(f)
-                    onSeekFinished(f)
+                    currentOnSeekStart()
+                    currentOnSeekChange(f)
+                    currentOnSeekFinished(f)
                 })
             },
         contentAlignment = Alignment.CenterStart
