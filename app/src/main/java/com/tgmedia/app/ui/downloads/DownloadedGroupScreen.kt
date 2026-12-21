@@ -57,7 +57,7 @@ import com.tgmedia.app.ui.theme.LocalAppLook
 fun DownloadedGroupScreen(
     groupKey: String,
     onBack: () -> Unit,
-    onPlay: (items: List<MediaItem>, startIndex: Int) -> Unit,
+    onPlay: (items: List<MediaItem>, startIndex: Int, title: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val look = LocalAppLook.current
@@ -86,7 +86,7 @@ fun DownloadedGroupScreen(
         ) {
             itemsIndexed(rows, key = { _, e -> "r_" + e.messageId }) { index, entry ->
                 EpisodeRow(entry, onDelete = { confirmDeleteFor = entry.fileId }) {
-                    onPlay(rows.map { it.toMediaItem() }, index)
+                    onPlay(rows.map { it.toMediaItem() }, index, title)
                 }
             }
         }
