@@ -28,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import android.widget.Toast
 import com.tgmedia.app.config.AdminWatchMenu
 import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.telegram.ChannelRepository
@@ -43,6 +42,10 @@ import com.tgmedia.app.ui.theme.LocalAppLook
  * group's episodes itself (or takes already-downloaded ones directly when [offline]) and hosts
  * [StreamingPlayerScreen], which still owns the season dropdown/chips/suggestions/admin-menu
  * placement and all of the player logic - this screen only decides WHAT to pass it.
+ *
+ * Part B: the Download button (shown when [offline] is false) opens [DownloadSheet]; after a
+ * batch is enqueued, [DownloadingPanel] is overlaid on top of the player until dismissed or every
+ * episode in that batch leaves a pending state.
  */
 @Composable
 fun WatchScreen(
@@ -53,6 +56,7 @@ fun WatchScreen(
     offlineTitle: String?,
     onBack: () -> Unit,
     onOpenGroup: (String) -> Unit,
+    onOpenDownloads: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (offline) {
@@ -118,40 +122,51 @@ fun WatchScreen(
     val anySaveable = playable.any { it.canBeSaved }
     val downloadVisible = !protectedContent && anySaveable
 
-    StreamingPlayerScreen(
-        items = playable,
-        startIndex = startIndex,
-        onBack = onBack,
-        modifier = modifier,
-        groupId = series.id,
-        groupTitle = series.title,
-        offline = false,
-        onOpenGroup = onOpenGroup,
-        showGroupUi = true,
-        useContinuePlayOverlay = true,
-        adminMenuSlot = { current ->
-            AdminWatchMenu(series = series, currentEpisode = current, onGroupDeleted = onBack)
-        },
-        downloadSlot = {
-            // Part A: visible placeholder only - Part B replaces this with the real bottom sheet.
-            if (downloadVisible) {
-                DownloadPlaceholderButton()
+    var showDownloadSheet by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        StreamingPlayerScreen(
+            items = playable,
+            startIndex = startIndex,
+            onBack = onBack,
+            modifier = Modifier.fillMaxSize(),
+            groupId = series.id,
+            groupTitle = series.title,
+            offline = false,
+            onOpenGroup = onOpenGroup,
+            showGroupUi = true,
+            useContinuePlayOverlay = true,
+            adminMenuSlot = { current ->
+                AdminWatchMenu(series = series, currentEpisode = current, onGroupDeleted = onBack)
+            },
+            downloadSlot = {
+                if (downloadVisible) {
+                    DownloadButton(onClick = { showDownloadSheet = true })
+                }
             }
-        }
-    )
+        )
+
+        DownloadingPanel(onOpenDownloads = onOpenDownloads)
+    }
+
+    if (showDownloadSheet) {
+        DownloadSheet(
+            series = series,
+            episodeIds = series.episodeIds,
+            onDismiss = { showDownloadSheet = false },
+            onDownloadStarted = { batch -> DownloadBatchHolder.start(batch) }
+        )
+    }
 }
 
 @Composable
-private fun DownloadPlaceholderButton() {
+private fun DownloadButton(onClick: () -> Unit) {
     val look = LocalAppLook.current
-    val context = LocalContext.current
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .background(look.accent)
-            .pressable {
-                Toast.makeText(context, "Download - coming soon", Toast.LENGTH_SHORT).show()
-            }
+            .pressable { onClick() }
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
