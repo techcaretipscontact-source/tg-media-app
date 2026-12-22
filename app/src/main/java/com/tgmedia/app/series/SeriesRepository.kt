@@ -106,12 +106,17 @@ object SeriesRepository {
         val badges = HashMap<Long, EpisodeBadge?>()
     }
 
-    fun refresh() {
+    fun refresh(onDone: (Boolean) -> Unit = {}) {
         val username = BuildConfig.TG_CONFIG_CHANNEL_USERNAME.trim().removePrefix("@")
-        if (username.isEmpty()) return
+        if (username.isEmpty()) {
+            onDone(false)
+            return
+        }
         TelegramAuth.request(TdApi.SearchPublicChat(username)) { r ->
             if (r is TdApi.Chat) {
-                collectPage(r.id, 0L, Collected(), 0)
+                collectPage(r.id, 0L, Collected(), 0, onDone)
+            } else {
+                onDone(false)
             }
         }
     }
@@ -163,9 +168,10 @@ object SeriesRepository {
         _badges.value = map
     }
 
-    private fun collectPage(chatId: Long, fromMessageId: Long, c: Collected, pageCount: Int) {
+    private fun collectPage(chatId: Long, fromMessageId: Long, c: Collected, pageCount: Int, onDone: (Boolean) -> Unit) {
         if (pageCount >= 20) {
             finish(c)
+            onDone(true)
             return
         }
         val query = TdApi.GetChatHistory()
@@ -176,8 +182,15 @@ object SeriesRepository {
         query.onlyLocal = false
 
         TelegramAuth.request(query) { r ->
-            if (r !is TdApi.Messages || r.messages.isNullOrEmpty()) {
+            if (r !is TdApi.Messages) {
+                // A failed page must not wipe what is already on screen.
+                if (_series.value.isEmpty()) finish(c)
+                onDone(false)
+                return@request
+            }
+            if (r.messages.isNullOrEmpty()) {
                 finish(c)
+                onDone(true)
                 return@request
             }
             for (m in r.messages) {
@@ -186,8 +199,9 @@ object SeriesRepository {
             val last = r.messages.last()
             if (last.id == fromMessageId) {
                 finish(c)
+                onDone(true)
             } else {
-                collectPage(chatId, last.id, c, pageCount + 1)
+                collectPage(chatId, last.id, c, pageCount + 1, onDone)
             }
         }
     }
