@@ -1,5 +1,7 @@
 package com.tgmedia.app.ui.watch
 
+import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,7 +59,11 @@ fun WatchScreen(
     onBack: () -> Unit,
     onOpenGroup: (String) -> Unit,
     onOpenDownloads: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    minimized: Boolean = false,
+    onMinimize: () -> Unit = {},
+    onExpand: () -> Unit = {},
+    onClose: () -> Unit = {}
 ) {
     if (offline) {
         val items = offlineItems
@@ -79,7 +85,11 @@ fun WatchScreen(
             // a downloaded multi-episode group still shows season/chips (suggestions stay hidden,
             // and the Download button too, because `offline = true` already covers both below).
             showGroupUi = items.size > 1,
-            useContinuePlayOverlay = true
+            useContinuePlayOverlay = true,
+            minimized = minimized,
+            onMinimize = onMinimize,
+            onExpand = onExpand,
+            onClose = onClose
         )
         return
     }
@@ -90,16 +100,22 @@ fun WatchScreen(
     }
 
     val allSeries by SeriesRepository.series.collectAsState()
-    val series = allSeries.firstOrNull { it.id == groupId }
-
+    val liveSeries = allSeries.firstOrNull { it.id == groupId }
+    // Keep the last known group, so a refresh that misses it does not kill running playback.
+    var lastSeries by remember(groupId) { mutableStateOf(liveSeries) }
+    SideEffect { if (liveSeries != null) lastSeries = liveSeries }
+    val series = liveSeries ?: lastSeries
     if (series == null) {
         NotFoundBox(onBack, modifier)
         return
     }
 
-    var episodes by remember(series.episodeIds) { mutableStateOf<List<MediaItem>?>(null) }
+    // Not reset when the episode list changes: the old list keeps playing until the new one arrives.
+    var episodes by remember(series.id) { mutableStateOf<List<MediaItem>?>(null) }
     LaunchedEffect(series.episodeIds) {
-        ChannelRepository.fetchByIds(series.episodeIds) { list -> episodes = list }
+        ChannelRepository.fetchByIds(series.episodeIds) { list ->
+            if (list.isNotEmpty() || episodes == null) episodes = list
+        }
     }
 
     val loaded = episodes
@@ -124,12 +140,12 @@ fun WatchScreen(
 
     var showDownloadSheet by remember { mutableStateOf(false) }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = if (minimized) modifier.fillMaxWidth() else modifier.fillMaxSize()) {
         StreamingPlayerScreen(
             items = playable,
             startIndex = startIndex,
             onBack = onBack,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier,
             groupId = series.id,
             groupTitle = series.title,
             offline = false,
@@ -143,13 +159,16 @@ fun WatchScreen(
                 if (downloadVisible) {
                     DownloadButton(onClick = { showDownloadSheet = true })
                 }
-            }
+            },
+            minimized = minimized,
+            onMinimize = onMinimize,
+            onExpand = onExpand,
+            onClose = onClose
         )
-
-        DownloadingPanel(onOpenDownloads = onOpenDownloads)
+        if (!minimized) DownloadingPanel(onOpenDownloads = onOpenDownloads)
     }
 
-    if (showDownloadSheet) {
+    if (showDownloadSheet && !minimized) {
         DownloadSheet(
             series = series,
             episodeIds = series.episodeIds,
