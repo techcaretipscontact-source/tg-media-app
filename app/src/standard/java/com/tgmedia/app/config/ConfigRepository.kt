@@ -16,18 +16,20 @@ object ConfigRepository {
     private val _status = MutableStateFlow("")
     val status: StateFlow<String> = _status.asStateFlow()
 
-    fun refresh() {
+    fun refresh(onDone: (Boolean) -> Unit = {}) {
         val username = BuildConfig.TG_CONFIG_CHANNEL_USERNAME.trim().removePrefix("@")
         if (username.isEmpty()) {
             _status.value = "Config channel is not set up in this build."
+            onDone(false)
             return
         }
         _status.value = "Loading overrides..."
         TelegramAuth.request(TdApi.SearchPublicChat(username)) { r ->
             if (r is TdApi.Chat) {
-                collectPage(r.id, 0L, linkedMapOf(), 0)
+                collectPage(r.id, 0L, linkedMapOf(), 0, onDone)
             } else {
                 _status.value = "Could not open the config channel."
+                onDone(false)
             }
         }
     }
@@ -37,9 +39,10 @@ object ConfigRepository {
         _status.value = "Loaded " + acc.size + " override(s)."
     }
 
-    private fun collectPage(chatId: Long, fromMessageId: Long, acc: LinkedHashMap<Long, MediaOverride>, pageCount: Int) {
+    private fun collectPage(chatId: Long, fromMessageId: Long, acc: LinkedHashMap<Long, MediaOverride>, pageCount: Int, onDone: (Boolean) -> Unit) {
         if (pageCount >= 20) {
             finish(acc)
+            onDone(true)
             return
         }
         val query = TdApi.GetChatHistory()
@@ -50,8 +53,14 @@ object ConfigRepository {
         query.onlyLocal = false
 
         TelegramAuth.request(query) { r ->
-            if (r !is TdApi.Messages || r.messages.isNullOrEmpty()) {
+            if (r !is TdApi.Messages) {
+                if (_overrides.value.isEmpty()) finish(acc)
+                onDone(false)
+                return@request
+            }
+            if (r.messages.isNullOrEmpty()) {
                 finish(acc)
+                onDone(true)
                 return@request
             }
             for (m in r.messages) {
@@ -71,8 +80,9 @@ object ConfigRepository {
             val last = r.messages.last()
             if (last.id == fromMessageId) {
                 finish(acc)
+                onDone(true)
             } else {
-                collectPage(chatId, last.id, acc, pageCount + 1)
+                collectPage(chatId, last.id, acc, pageCount + 1, onDone)
             }
         }
     }
