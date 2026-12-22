@@ -1,5 +1,20 @@
 package com.tgmedia.app.ui.player
 
+import android.content.res.Configuration
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.verticalDrag
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalConfiguration
+import com.tgmedia.app.downloads.DownloadManager
+import com.tgmedia.app.player.DownloadController
+import kotlinx.coroutines.launch
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
@@ -99,6 +114,9 @@ import com.tgmedia.app.ui.home.rememberCover
 import com.tgmedia.app.ui.theme.LocalAppLook
 import kotlinx.coroutines.delay
 
+/** Height of the mini player bar. */
+val MINI_HEIGHT = 64.dp
+
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 
 private fun formatTime(ms: Long): String {
@@ -143,12 +161,21 @@ fun StreamingPlayerScreen(
     // Renders the admin "⋮" menu for the current episode in the top bar, when not null.
     adminMenuSlot: (@Composable (MediaItem) -> Unit)? = null,
     // Renders the Download entry point near the group title, when not null.
-    downloadSlot: (@Composable () -> Unit)? = null
+    downloadSlot: (@Composable () -> Unit)? = null,
+    // Mini player: the same composable (and the same ExoPlayer) is only laid out differently.
+    minimized: Boolean = false,
+    onMinimize: () -> Unit = {},
+    onExpand: () -> Unit = {},
+    onClose: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
 
-    var index by remember { mutableStateOf(startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))) }
+    var currentId by remember {
+        mutableStateOf(items.getOrNull(startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)))?.messageId ?: 0L)
+    }
+    val index = items.indexOfFirst { it.messageId == currentId }.coerceAtLeast(0)
+    val latestItems by rememberUpdatedState(items)
     val current = items.getOrNull(index)
     val overrides by ConfigRepository.overrides.collectAsState()
     val badges by SeriesRepository.badges.collectAsState()
@@ -243,10 +270,11 @@ fun StreamingPlayerScreen(
             addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     isBuffering = state == Player.STATE_BUFFERING
-                    if (state == Player.STATE_ENDED && index < items.size - 1) {
+                    val at = latestItems.indexOfFirst { it.messageId == currentId }
+                    if (state == Player.STATE_ENDED && at >= 0 && at < latestItems.size - 1) {
                         // Next-episode auto-play follows the same order as items, which is the
                         // same order the episode chips are built from.
-                        index += 1
+                        currentId = latestItems[at + 1].messageId
                     }
                 }
                 override fun onIsPlayingChanged(playing: Boolean) {
@@ -284,6 +312,10 @@ fun StreamingPlayerScreen(
         onDispose {
             PlaybackPositionStore.save(current.messageId, fileId, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
             exoPlayer.release()
+            // Stop fetching a streamed file nobody is watching. A saved download keeps going.
+            if (localFile == null && DownloadManager.entries.value.none { it.fileId == fileId }) {
+                DownloadController.cancel(fileId)
+            }
         }
     }
 
@@ -324,7 +356,7 @@ fun StreamingPlayerScreen(
 
     fun playEpisode(newIndex: Int) {
         if (newIndex in items.indices) {
-            index = newIndex
+            currentId = items[newIndex].messageId
         }
     }
 
@@ -353,12 +385,75 @@ fun StreamingPlayerScreen(
         }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        Box(
-            modifier = if (isFullscreen) Modifier.fillMaxSize().background(Color.Black)
-                       else Modifier.fillMaxWidth().height(240.dp).background(Color.Black)
+    // Portrait gestures differ from landscape ones. Fullscreen always means landscape here.
+    val portrait = !isFullscreen &&
+        LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE
+    val dragY = remember { Animatable(0f) }
+    val dragScope = rememberCoroutineScope()
+    val groupListState = rememberLazyListState()
+    val look = LocalAppLook.current
+    val latestOnMinimize by rememberUpdatedState(onMinimize)
+    val latestOnClose by rememberUpdatedState(onClose)
+    LaunchedEffect(minimized) {
+        if (minimized) settingsOpen = false
+        dragY.snapTo(0f)
+    }
+    val title = (overrides[current.messageId]?.title?.takeIf { it.isNotBlank() } ?: current.caption).ifBlank { "Video" }
+
+    Column(
+        modifier = modifier
+            .then(if (minimized) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
+            // Outside graphicsLayer, so the finger position is not affected by the movement.
+            .pointerInput(minimized, portrait) {
+                if (!minimized && !portrait) return@pointerInput
+                val videoHeight = 240.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // In the full player only a swipe that starts on the video minimizes.
+                    if (!minimized && down.position.y > videoHeight) return@awaitEachGesture
+                    var total = 0f
+                    val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, over ->
+                        if (over > 0f) {
+                            change.consume()
+                            total = over
+                        }
+                    } ?: return@awaitEachGesture
+                    val finished = verticalDrag(start.id) { change ->
+                        total = (total + change.positionChange().y).coerceAtLeast(0f)
+                        change.consume()
+                        val y = total
+                        dragScope.launch { dragY.snapTo(y) }
+                    }
+                    // Mini player: it must travel its whole height, down past the top of the tab bar.
+                    val needed = if (minimized) MINI_HEIGHT.toPx() else 110.dp.toPx()
+                    if (finished && total >= needed) {
+                        if (minimized) latestOnClose() else latestOnMinimize()
+                    } else {
+                        dragScope.launch { dragY.animateTo(0f) }
+                    }
+                }
+            }
+            .graphicsLayer { translationY = dragY.value }
+            .background(
+                when {
+                    minimized -> look.solidCard
+                    showGroupUi || offline -> look.bg
+                    else -> Color.Black
+                }
+            )
+    ) {
+        Row(
+            modifier = if (isFullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (playerError != null) {
+        Box(
+            modifier = when {
+                minimized -> Modifier.size(width = MINI_HEIGHT * 16 / 9, height = MINI_HEIGHT)
+                isFullscreen -> Modifier.fillMaxSize()
+                else -> Modifier.fillMaxWidth().height(240.dp)
+            }.background(Color.Black)
+        ) {
+            if (playerError != null && !minimized) {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -409,8 +504,9 @@ fun StreamingPlayerScreen(
                                 }
                             )
                         }
-                        .pointerInput(isLocked) {
-                            if (!isLocked) {
+                        .pointerInput(isLocked, portrait) {
+                            // Brightness and volume swipes are landscape only.
+                            if (!isLocked && !portrait) {
                                 detectVerticalDragGestures(
                                     onVerticalDrag = { change, dragAmount ->
                                         val isLeftHalf = change.position.x < size.width / 2
@@ -492,7 +588,7 @@ fun StreamingPlayerScreen(
                 }
 
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = controlsVisible && !isLocked,
+                    visible = controlsVisible && !isLocked && !minimized,
                     modifier = Modifier.fillMaxSize(),
                     enter = fadeIn(), exit = fadeOut()
                 ) {
@@ -506,7 +602,7 @@ fun StreamingPlayerScreen(
                                 Icon(Icons.Filled.ExpandMore, contentDescription = "Back", tint = Color.White)
                             }
                             Text(
-                                (overrides[current.messageId]?.title?.takeIf { it.isNotBlank() } ?: current.caption).ifBlank { "Video" },
+                                title,
                                 color = Color.White,
                                 style = MaterialTheme.typography.titleSmall,
                                 maxLines = 1,
@@ -650,7 +746,7 @@ fun StreamingPlayerScreen(
                 // "Continue Play?" gate for the very first (online) episode - drawn on top of
                 // everything else in the player box, including the controls overlay, so nothing
                 // underneath it is tappable until it is dismissed.
-                if (showContinueOverlay && !continueConfirmed) {
+                if (showContinueOverlay && !continueConfirmed && !minimized) {
                     Box(
                         modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)),
                         contentAlignment = Alignment.Center
@@ -674,11 +770,46 @@ fun StreamingPlayerScreen(
                     }
                 }
             }
+            // Covers the video in the mini player so a tap expands it instead of reaching the player.
+            if (minimized) {
+                Box(Modifier.matchParentSize().clickable { onExpand() })
+            }
+        }
+        if (minimized) {
+            Column(
+                modifier = Modifier.weight(1f).height(MINI_HEIGHT).clickable { onExpand() }.padding(horizontal = 10.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(title, color = look.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val sub = if (playerError != null) "Playback error. Tap to open." else groupTitle
+                if (!sub.isNullOrBlank()) {
+                    Text(sub, color = look.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            IconButton(onClick = {
+                if (!continueConfirmed) {
+                    continueConfirmed = true
+                } else if (isPlaying) {
+                    exoPlayer.pause()
+                } else {
+                    exoPlayer.play()
+                }
+            }) {
+                Icon(
+                    if (isPlaying && continueConfirmed) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = "Play/Pause",
+                    tint = look.text
+                )
+            }
+            IconButton(onClick = onClose) {
+                Icon(Icons.Filled.Close, contentDescription = "Close player", tint = look.text)
+            }
+        }
         }
 
-        if (!isFullscreen && showGroupUi) {
-            val look = LocalAppLook.current
+        if (!minimized && !isFullscreen && showGroupUi) {
             LazyColumn(
+                state = groupListState,
                 modifier = Modifier.fillMaxWidth().weight(1f).rubberBand(),
                 contentPadding = PaddingValues(top = 16.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
