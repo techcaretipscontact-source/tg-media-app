@@ -1,5 +1,14 @@
 package com.tgmedia.app.ui.home
 
+import android.widget.Toast
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.layout.size
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -59,7 +67,6 @@ private val CATEGORIES = listOf("All", "Series", "Movies", "FanDub")
  */
 @Composable
 fun HomeScreen(
-    onOpenMenu: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSeries: (String) -> Unit,
     onPlayGroup: (group: SeriesGroup, startMessageId: Long?) -> Unit,
@@ -90,7 +97,36 @@ fun HomeScreen(
 
     val ready = state as? ChannelState.Ready
 
-    LaunchedEffect(home.latest, ready != null) {
+    var refreshing by remember { mutableStateOf(false) }
+    var refreshTick by remember { mutableStateOf(0) }
+    val refreshScope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val refresh: () -> Unit = {
+        if (!refreshing) {
+            refreshing = true
+            refreshScope.launch {
+                val channel = CompletableDeferred<Boolean>()
+                val config = CompletableDeferred<Boolean>()
+                val groups = CompletableDeferred<Boolean>()
+                if (ChannelRepository.state.value is ChannelState.Ready) {
+                    ChannelRepository.refresh { channel.complete(it) }
+                } else {
+                    ChannelRepository.connect()
+                }
+                ConfigRepository.refresh { config.complete(it) }
+                SeriesRepository.refresh { groups.complete(it) }
+                val ok = withTimeoutOrNull(20_000L) {
+                    val state = ChannelRepository.state.first { it !is ChannelState.Loading }
+                    if (!channel.isCompleted) channel.complete(state is ChannelState.Ready)
+                    listOf(channel.await(), config.await(), groups.await()).all { it }
+                } ?: false
+                refreshTick++
+                refreshing = false
+                if (!ok) Toast.makeText(context, "Could not refresh. Check your connection.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    LaunchedEffect(home.latest, ready != null, refreshTick) {
         val ids = home.latest
         if (ids == null) {
             configuredLatest = null
@@ -249,7 +285,8 @@ fun HomeScreen(
         }
 
         HomeTopBar(
-            onOpenMenu = onOpenMenu,
+            refreshing = refreshing,
+            onRefresh = refresh,
             onOpenSearch = onOpenSearch,
             modifier = Modifier.align(Alignment.TopCenter)
         )
@@ -280,7 +317,7 @@ private fun MessageWithRetry(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun HomeTopBar(onOpenMenu: () -> Unit, onOpenSearch: () -> Unit, modifier: Modifier = Modifier) {
+private fun HomeTopBar(refreshing: Boolean, onRefresh: () -> Unit, onOpenSearch: () -> Unit, modifier: Modifier = Modifier) {
     val look = LocalAppLook.current
     Row(
         modifier = modifier
@@ -290,11 +327,15 @@ private fun HomeTopBar(onOpenMenu: () -> Unit, onOpenSearch: () -> Unit, modifie
         verticalAlignment = Alignment.CenterVertically
     ) {
         GlassIconButton(
-            onClick = onOpenMenu,
+            onClick = onRefresh,
             modifier = Modifier.background(Color.Black.copy(alpha = 0.28f), CircleShape),
             size = 48.dp
         ) {
-            Icon(Icons.Filled.Menu, contentDescription = "Menu", tint = Color.White)
+            if (refreshing) {
+                CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+            } else {
+                Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Color.White)
+            }
         }
         Spacer(Modifier.width(12.dp))
         Row(
