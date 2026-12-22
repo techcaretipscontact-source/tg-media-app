@@ -50,6 +50,12 @@ object ChannelRepository {
 
     private const val PAGE_SIZE = 30
 
+    // Part B: fetchByIds used to silently drop an id whenever its chunk request failed outright
+    // or TDLib returned a null message for it - the caller (e.g. the Download sheet) had no way to
+    // tell "episode doesn't exist" from "the request just failed". Missing ids are now re-requested,
+    // up to this many extra passes, before being given up on for good.
+    private const val MAX_FETCH_RETRIES = 2
+
     @Volatile private var generation = 0
     private var chatId = 0L
     private var nextFrom = 0L
@@ -216,7 +222,12 @@ object ChannelRepository {
         }
     }
 
-    /** Loads specific messages of the media channel by id and returns them in the same order as ids. */
+    /**
+     * Loads specific messages of the media channel by id and returns them in the same order as ids.
+     * Part B: ids whose chunk failed outright, or whose message came back null, are retried (up to
+     * [MAX_FETCH_RETRIES] extra passes) instead of being silently dropped - only the ids still
+     * missing after one pass are re-requested on the next, not the whole original list.
+     */
     fun fetchByIds(ids: List<Long>, onDone: (List<MediaItem>) -> Unit) {
         val cid = chatId
         if (cid == 0L || ids.isEmpty()) {
@@ -224,8 +235,29 @@ object ChannelRepository {
             return
         }
         val byId = HashMap<Long, MediaItem>()
-        fetchChunk(cid, ids.chunked(100), 0, byId) {
+        fetchWithRetries(cid, ids.distinct(), byId, attempt = 0) {
             onDone(ids.mapNotNull { byId[it] })
+        }
+    }
+
+    private fun fetchWithRetries(
+        cid: Long,
+        pending: List<Long>,
+        byId: HashMap<Long, MediaItem>,
+        attempt: Int,
+        done: () -> Unit
+    ) {
+        if (pending.isEmpty()) {
+            done()
+            return
+        }
+        fetchChunk(cid, pending.chunked(100), 0, byId) {
+            val stillMissing = pending.filter { !byId.containsKey(it) }
+            if (stillMissing.isEmpty() || attempt >= MAX_FETCH_RETRIES) {
+                done()
+            } else {
+                fetchWithRetries(cid, stillMissing, byId, attempt + 1, done)
+            }
         }
     }
 
