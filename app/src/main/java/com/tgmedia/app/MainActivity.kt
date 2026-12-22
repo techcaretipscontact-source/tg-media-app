@@ -276,6 +276,7 @@ class MainActivity : ComponentActivity() {
                                         offlineTitle = s.offlineTitle,
                                         onBack = { screen = s.backTo },
                                         onOpenGroup = { id -> screen = Screen.Watch(groupId = id, backTo = s) },
+                                        onOpenDownloads = { screen = Screen.Downloads },
                                         modifier = Modifier
                                     )
                                     is Screen.Downloads -> DownloadsScreen(
