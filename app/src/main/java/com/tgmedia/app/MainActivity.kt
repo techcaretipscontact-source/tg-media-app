@@ -1,5 +1,12 @@
 package com.tgmedia.app
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.key
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.zIndex
+import com.tgmedia.app.ui.player.MINI_HEIGHT
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -102,11 +109,12 @@ sealed class Screen {
     data object EditLatest : Screen()
 }
 
+/** These open in the player layer above the pages, not as a page. */
 private fun Screen.isPlayer(): Boolean =
     this is Screen.Stream || this is Screen.SaveOffline || this is Screen.Watch
 
-/** The tab bar hides on the player and on Search. */
-private fun Screen.barHidden(): Boolean = isPlayer() || this is Screen.Search
+/** The tab bar hides on Search (and under the full player). */
+private fun Screen.barHidden(): Boolean = this is Screen.Search
 
 private fun Screen.tab(): MainTab = when (this) {
     is Screen.Downloads -> MainTab.Download
@@ -170,10 +178,16 @@ class MainActivity : ComponentActivity() {
                     val auth by TelegramAuth.state.collectAsState()
                     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
                     var lastTab by remember { mutableStateOf(MainTab.Home) }
+                    // The player lives beside the pages: minimizing only changes its layout.
+                    var player by remember { mutableStateOf<Screen?>(null) }
+                    var mini by remember { mutableStateOf(false) }
+                    var closing by remember { mutableStateOf(false) }
 
                     LaunchedEffect(auth) {
                         if (auth !is AuthState.Ready) {
                             screen = Screen.Home
+                            player = null
+                            mini = false
                         } else {
                             AdminChecker.check()
                             ConfigRepository.refresh()
@@ -194,6 +208,34 @@ class MainActivity : ComponentActivity() {
                         }
 
                         val context = LocalContext.current
+                        val focusManager = LocalFocusManager.current
+                        val closePlayer: () -> Unit = {
+                            player = null
+                            mini = false
+                            closing = false
+                        }
+                        val openPlayer: (Screen) -> Unit = { target ->
+                            focusManager.clearFocus()
+                            val running = player
+                            // Opening the group that is already playing just expands it.
+                            val same = running is Screen.Watch && target is Screen.Watch &&
+                                running.groupId == target.groupId && running.offline == target.offline &&
+                                target.startMessageId == null
+                            if (!same) player = target
+                            mini = false
+                            closing = false
+                        }
+                        val playerBack: () -> Unit = {
+                            val previous = when (val p = player) {
+                                is Screen.Watch -> p.backTo
+                                is Screen.Stream -> p.backTo
+                                else -> null
+                            }
+                            // Closing from the full player slides it down first.
+                            if (previous != null && previous.isPlayer()) player = previous else closing = true
+                        }
+                        val fullPlayer = player != null && !mini
+                        val miniSpace = if (mini) MINI_HEIGHT + 8.dp else 0.dp
                         val saveOffline: (Int, Long, String) -> Unit = { fileId, sizeBytes, title ->
                             val result = DownloadManager.enqueue(fileId, sizeBytes, title)
                             val message = when (result) {
@@ -210,28 +252,19 @@ class MainActivity : ComponentActivity() {
                             AnimatedContent(
                                 targetState = screen,
                                 modifier = Modifier.fillMaxSize(),
-                                transitionSpec = {
-                                    val toPlayer = targetState.isPlayer()
-                                    val fromPlayer = initialState.isPlayer()
-                                    if (toPlayer && !fromPlayer) {
-                                        (slideInVertically(animationSpec = tween(500, easing = PLAYER_EASE)) { it } togetherWith ExitTransition.None)
-                                            .apply { targetContentZIndex = 1f }
-                                    } else if (fromPlayer && !toPlayer) {
-                                        fadeIn(tween(160)) togetherWith slideOutVertically(animationSpec = tween(500, easing = PLAYER_EASE)) { it }
-                                    } else {
-                                        fadeIn(tween(160)) togetherWith fadeOut(tween(160))
-                                    }
-                                },
+                                transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(160)) },
                                 label = "screen"
                             ) { s ->
-                                val bottom = Modifier.padding(bottom = s.bottomSpace())
+                                val bottom = Modifier.padding(
+                                    bottom = s.bottomSpace() + miniSpace +
+                                        (if (mini && s is Screen.Search) 8.dp else 0.dp)
+                                )
                                 when (s) {
                                     is Screen.Home -> HomeScreen(
-                                        onOpenMenu = { screen = Screen.Me },
                                         onOpenSearch = { screen = Screen.Search },
-                                        onOpenSeries = { id -> screen = Screen.Watch(groupId = id, backTo = Screen.Home) },
+                                        onOpenSeries = { id -> openPlayer(Screen.Watch(groupId = id, backTo = Screen.Home)) },
                                         onPlayGroup = { group, startId ->
-                                            screen = Screen.Watch(groupId = group.id, startMessageId = startId, backTo = Screen.Home)
+                                            openPlayer(Screen.Watch(groupId = group.id, startMessageId = startId, backTo = Screen.Home))
                                         },
                                         onEditFeatured = { screen = Screen.EditFeatured },
                                         onEditLatest = { screen = Screen.EditLatest },
@@ -239,45 +272,15 @@ class MainActivity : ComponentActivity() {
                                     )
                                     is Screen.Search -> SearchScreen(
                                         onBack = { screen = Screen.Home },
-                                        onOpenSeries = { id -> screen = Screen.Watch(groupId = id, backTo = Screen.Search) },
-                                        onPlayVideo = { fileId -> screen = Screen.Stream(fileId, Screen.Search) },
+                                        onOpenSeries = { id -> openPlayer(Screen.Watch(groupId = id, backTo = Screen.Search)) },
+                                        onPlayVideo = { fileId -> openPlayer(Screen.Stream(fileId, Screen.Search)) },
                                         modifier = bottom
                                     )
-                                    is Screen.Stream -> {
-                                        val items = ChannelRepository.videoItems()
-                                        val startIndex = items.indexOfFirst { it.videoFileId == s.startFileId }.coerceAtLeast(0)
-                                        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-                                            StreamingPlayerScreen(
-                                                items = items,
-                                                startIndex = startIndex,
-                                                onBack = { screen = s.backTo },
-                                                modifier = Modifier
-                                            )
-                                        }
-                                    }
-                                    is Screen.SaveOffline -> Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-                                        PlayerScreen(
-                                            fileId = s.fileId,
-                                            totalSizeHint = s.sizeBytes,
-                                            title = s.title,
-                                            onBack = { screen = s.backTo },
-                                            modifier = Modifier
-                                        )
-                                    }
+                                    // Handled by the player layer below.
+                                    is Screen.Stream, is Screen.SaveOffline, is Screen.Watch -> Unit
                                     is Screen.Settings -> SettingsScreen(
                                         onBack = { screen = Screen.Me },
                                         modifier = bottom
-                                    )
-                                    is Screen.Watch -> WatchScreen(
-                                        groupId = s.groupId,
-                                        startMessageId = s.startMessageId,
-                                        offline = s.offline,
-                                        offlineItems = s.offlineItems,
-                                        offlineTitle = s.offlineTitle,
-                                        onBack = { screen = s.backTo },
-                                        onOpenGroup = { id -> screen = Screen.Watch(groupId = id, backTo = s) },
-                                        onOpenDownloads = { screen = Screen.Downloads },
-                                        modifier = Modifier
                                     )
                                     is Screen.Downloads -> DownloadsScreen(
                                         onOpenGroup = { key -> screen = Screen.DownloadedGroup(key) },
@@ -290,14 +293,14 @@ class MainActivity : ComponentActivity() {
                                             // groupKeyFor() prefixes a live group's key with "g_"; a single ungrouped
                                             // downloaded video gets "v_<fileId>" instead - no live group to look up.
                                             val gid = if (s.key.startsWith("g_")) s.key.removePrefix("g_") else null
-                                            screen = Screen.Watch(
+                                            openPlayer(Screen.Watch(
                                                 groupId = gid,
                                                 startMessageId = items.getOrNull(startIndex)?.messageId,
                                                 backTo = Screen.DownloadedGroup(s.key),
                                                 offline = true,
                                                 offlineItems = items,
                                                 offlineTitle = title
-                                            )
+                                            ))
                                         },
                                         modifier = bottom
                                     )
@@ -321,16 +324,97 @@ class MainActivity : ComponentActivity() {
                                     )
                                     is Screen.AdminVideos -> ChannelScreen(
                                         modifier = bottom,
-                                        onPlayVideo = { fileId -> screen = Screen.Stream(fileId, Screen.AdminVideos) },
+                                        onPlayVideo = { fileId -> openPlayer(Screen.Stream(fileId, Screen.AdminVideos)) },
                                         onSaveOffline = saveOffline,
                                         onOpenSettings = { screen = Screen.Settings },
-                                        onOpenSeries = { id -> screen = Screen.Watch(groupId = id, backTo = Screen.AdminVideos) }
+                                        onOpenSeries = { id -> openPlayer(Screen.Watch(groupId = id, backTo = Screen.AdminVideos)) }
                                     )
                                 }
                             }
 
+                            // Player layer. It stays composed while minimized, so the same ExoPlayer keeps running.
+                            BackHandler(enabled = fullPlayer) { playerBack() }
+                            val active = player
+                            if (active != null) {
+                                val barShown = !screen.barHidden()
+                                key(active) {
+                                    val enter = remember { Animatable(1f) }
+                                    LaunchedEffect(mini) {
+                                        if (!mini) enter.animateTo(0f, tween(400, easing = PLAYER_EASE))
+                                        else enter.snapTo(0f)
+                                    }
+                                    LaunchedEffect(closing) {
+                                        if (closing) {
+                                            enter.animateTo(1f, tween(400, easing = PLAYER_EASE))
+                                            closePlayer()
+                                        }
+                                    }
+                                    val miniRise = remember { Animatable(0f) }
+                                    LaunchedEffect(mini) {
+                                        if (mini) {
+                                            enter.snapTo(0f)
+                                            miniRise.snapTo(1f)
+                                            miniRise.animateTo(0f, tween(300, easing = PLAYER_EASE))
+                                        }
+                                    }
+                                    val place = if (mini) {
+                                        Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(start = 8.dp, end = 8.dp, bottom = if (barShown) 84.dp else 8.dp)
+                                            .graphicsLayer { translationY = -miniRise.value * 120.dp.toPx() }
+                                    } else {
+                                        Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer { translationY = enter.value * size.height }
+                                            // Blocks touches from reaching the page underneath.
+                                            .pointerInput(Unit) {}
+                                    }
+                                    Box(modifier = place.zIndex(2f)) {
+                                        when (active) {
+                                            is Screen.Watch -> WatchScreen(
+                                                groupId = active.groupId,
+                                                startMessageId = active.startMessageId,
+                                                offline = active.offline,
+                                                offlineItems = active.offlineItems,
+                                                offlineTitle = active.offlineTitle,
+                                                onBack = playerBack,
+                                                onOpenGroup = { id -> openPlayer(Screen.Watch(groupId = id, backTo = active)) },
+                                                onOpenDownloads = {
+                                                    mini = true
+                                                    screen = Screen.Downloads
+                                                },
+                                                minimized = mini,
+                                                onMinimize = { mini = true },
+                                                onExpand = { mini = false },
+                                                onClose = closePlayer
+                                            )
+                                            is Screen.Stream -> {
+                                                // Snapshot: searching or refreshing must not change what is playing.
+                                                val items = remember { ChannelRepository.videoItems() }
+                                                val startIndex = items.indexOfFirst { it.videoFileId == active.startFileId }.coerceAtLeast(0)
+                                                StreamingPlayerScreen(
+                                                    items = items,
+                                                    startIndex = startIndex,
+                                                    onBack = playerBack,
+                                                    minimized = mini,
+                                                    onMinimize = { mini = true },
+                                                    onExpand = { mini = false },
+                                                    onClose = closePlayer
+                                                )
+                                            }
+                                            is Screen.SaveOffline -> PlayerScreen(
+                                                fileId = active.fileId,
+                                                totalSizeHint = active.sizeBytes,
+                                                title = active.title,
+                                                onBack = closePlayer
+                                            )
+                                            else -> Unit
+                                        }
+                                    }
+                                }
+                            }
                             AnimatedVisibility(
-                                visible = !screen.barHidden(),
+                                visible = !screen.barHidden() && !fullPlayer,
                                 modifier = Modifier.align(Alignment.BottomCenter),
                                 enter = slideInVertically(animationSpec = tween(600, easing = PLAYER_EASE)) { it },
                                 exit = slideOutVertically(animationSpec = tween(600, easing = PLAYER_EASE)) { it }
