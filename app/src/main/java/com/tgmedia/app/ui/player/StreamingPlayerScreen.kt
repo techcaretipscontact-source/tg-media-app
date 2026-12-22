@@ -131,7 +131,19 @@ fun StreamingPlayerScreen(
     groupTitle: String? = null,
     // true when these items came from Downloads (offline): suggestions are hidden in that case.
     offline: Boolean = false,
-    onOpenGroup: (String) -> Unit = {}
+    onOpenGroup: (String) -> Unit = {},
+    // Whether to show the season dropdown/episode chips/suggestions block below the player at
+    // all. Defaults to false: a plain single-video stream (e.g. from Search or the admin video
+    // list) has no group, so this stays false and only the player itself is shown.
+    showGroupUi: Boolean = false,
+    // Shows a "Continue Play?" confirmation over the player before the very first episode this
+    // screen was opened with starts playing - only for online streaming ([offline] = false).
+    // Switching episodes afterwards (Next / a chip / a suggestion) never shows it again.
+    useContinuePlayOverlay: Boolean = false,
+    // Renders the admin "⋮" menu for the current episode in the top bar, when not null.
+    adminMenuSlot: (@Composable (MediaItem) -> Unit)? = null,
+    // Renders the Download entry point near the group title, when not null.
+    downloadSlot: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -156,6 +168,12 @@ fun StreamingPlayerScreen(
     var showRewindPulse by remember { mutableStateOf(false) }
     var showForwardPulse by remember { mutableStateOf(false) }
     var isFastForward by remember { mutableStateOf(false) }
+
+    // "Continue Play?" gate: armed only for the very first episode this screen opened with, and
+    // only for online streaming. Once confirmed it stays confirmed for the rest of this screen's
+    // lifetime (episode switches never reset it back to false).
+    val showContinueOverlay = useContinuePlayOverlay && !offline
+    var continueConfirmed by remember { mutableStateOf(!showContinueOverlay) }
 
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(0L) }
@@ -246,11 +264,20 @@ fun StreamingPlayerScreen(
                     .createMediaSource(Media3Item.fromUri(Uri.parse("tdlib://file/" + fileId)))
                 setMediaSource(mediaSource)
             }
-            val resumeAt = PlaybackPositionStore.get(current.messageId, fileId)
+            // fix: while the Continue-Play gate is still waiting on this (the very first) episode,
+            // start from 0:00 instead of resuming, and don't auto-play until the user confirms.
+            val resumeAt = if (continueConfirmed) PlaybackPositionStore.get(current.messageId, fileId) else 0L
             if (resumeAt > 0) seekTo(resumeAt)
             prepare()
-            playWhenReady = true
+            playWhenReady = continueConfirmed
         }
+    }
+
+    // Once the gate is confirmed (or was never armed), make sure playback actually starts - this
+    // covers the moment the user taps "Play" on the overlay, after the player was already built
+    // with playWhenReady = false.
+    LaunchedEffect(continueConfirmed) {
+        if (continueConfirmed) exoPlayer.playWhenReady = true
     }
 
     DisposableEffect(exoPlayer) {
@@ -485,6 +512,9 @@ fun StreamingPlayerScreen(
                                 maxLines = 1,
                                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                             )
+                            if (adminMenuSlot != null) {
+                                adminMenuSlot(current)
+                            }
                             IconButton(onClick = { settingsOpen = true }) {
                                 Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = Color.White)
                             }
@@ -616,27 +646,67 @@ fun StreamingPlayerScreen(
                         }
                     }
                 }
+
+                // "Continue Play?" gate for the very first (online) episode - drawn on top of
+                // everything else in the player box, including the controls overlay, so nothing
+                // underneath it is tappable until it is dismissed.
+                if (showContinueOverlay && !continueConfirmed) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Continue Play?", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(16.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White)
+                                    .clickable { continueConfirmed = true }
+                                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.Black)
+                                Spacer(Modifier.size(6.dp))
+                                Text("Play", color = Color.Black, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        if (!isFullscreen && groupId != null) {
+        if (!isFullscreen && showGroupUi) {
             val look = LocalAppLook.current
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f).rubberBand(),
                 contentPadding = PaddingValues(top = 16.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                if (!groupTitle.isNullOrBlank()) {
+                if (!groupTitle.isNullOrBlank() || downloadSlot != null) {
                     item(key = "groupTitle") {
-                        Text(
-                            text = groupTitle,
-                            color = look.text,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!groupTitle.isNullOrBlank()) {
+                                Text(
+                                    text = groupTitle,
+                                    color = look.text,
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                            downloadSlot?.let { slot ->
+                                Spacer(Modifier.size(12.dp))
+                                slot()
+                            }
+                        }
                     }
                 }
                 if (showSeasonDropdown) {
