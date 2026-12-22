@@ -47,7 +47,6 @@ import com.tgmedia.app.config.AdminLatestEditor
 import com.tgmedia.app.config.ConfigRepository
 import com.tgmedia.app.downloads.DownloadManager
 import com.tgmedia.app.downloads.EnqueueResult
-import com.tgmedia.app.series.SeriesGroup
 import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.telegram.AuthState
 import com.tgmedia.app.telegram.ChannelRepository
@@ -65,9 +64,9 @@ import com.tgmedia.app.ui.me.MeScreen
 import com.tgmedia.app.ui.player.PlayerScreen
 import com.tgmedia.app.ui.player.StreamingPlayerScreen
 import com.tgmedia.app.ui.search.SearchScreen
-import com.tgmedia.app.ui.series.SeriesScreen
 import com.tgmedia.app.ui.settings.SettingsScreen
 import com.tgmedia.app.ui.theme.LocalAppLook
+import com.tgmedia.app.ui.watch.WatchScreen
 import com.tgmedia.app.ui.theme.TGMediaTheme
 import com.tgmedia.app.ui.theme.ThemeStore
 
@@ -81,16 +80,17 @@ sealed class Screen {
         val backTo: Screen = Screen.Home
     ) : Screen()
     data object Settings : Screen()
-    data class Series(val id: String) : Screen()
-    data class StreamEpisodes(
-        val seriesId: String,
-        val items: List<MediaItem>,
-        val startIndex: Int,
+    // Replaces the old Screen.Series + Screen.StreamEpisodes: hosts the player and, when groupId
+    // is non-null, the season dropdown/chips/suggestions/admin menu below it (see WatchScreen).
+    data class Watch(
+        val groupId: String?,
+        val startMessageId: Long? = null,
         val backTo: Screen,
-        // The group's own title (shown above the episode chips) and whether these items came
-        // from Downloads (offline - hides the suggestions grid).
-        val groupTitle: String? = null,
-        val offline: Boolean = false
+        // true when opened from Downloads: offlineItems are the already-downloaded episodes (no
+        // fetch is done), and suggestions + the Download button are hidden.
+        val offline: Boolean = false,
+        val offlineItems: List<MediaItem>? = null,
+        val offlineTitle: String? = null
     ) : Screen()
     data object Downloads : Screen()
     data object Me : Screen()
@@ -103,7 +103,7 @@ sealed class Screen {
 }
 
 private fun Screen.isPlayer(): Boolean =
-    this is Screen.Stream || this is Screen.SaveOffline || this is Screen.StreamEpisodes
+    this is Screen.Stream || this is Screen.SaveOffline || this is Screen.Watch
 
 /** The tab bar hides on the player and on Search. */
 private fun Screen.barHidden(): Boolean = isPlayer() || this is Screen.Search
@@ -122,8 +122,7 @@ private fun Screen.backTarget(): Screen? = when (this) {
     is Screen.Home -> null
     is Screen.Stream -> this.backTo
     is Screen.SaveOffline -> this.backTo
-    is Screen.StreamEpisodes -> this.backTo
-    is Screen.Series -> Screen.Home
+    is Screen.Watch -> this.backTo
     is Screen.Settings -> Screen.Me
     is Screen.Downloads -> Screen.Home
     is Screen.Me -> Screen.Home
@@ -140,7 +139,7 @@ private fun Screen.bottomSpace(): Dp = when (this) {
     is Screen.Home -> 0.dp
     is Screen.Stream -> 0.dp
     is Screen.SaveOffline -> 0.dp
-    is Screen.StreamEpisodes -> 0.dp
+    is Screen.Watch -> 0.dp
     is Screen.Search -> 0.dp
     else -> 86.dp
 }
@@ -169,7 +168,6 @@ class MainActivity : ComponentActivity() {
                 val look = LocalAppLook.current
                 Scaffold(modifier = Modifier.fillMaxSize(), containerColor = look.bg) { padding ->
                     val auth by TelegramAuth.state.collectAsState()
-                    val allSeries by SeriesRepository.series.collectAsState()
                     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
                     var lastTab by remember { mutableStateOf(MainTab.Home) }
 
@@ -192,28 +190,6 @@ class MainActivity : ComponentActivity() {
                             val target = screen.backTarget()
                             if (target != null) {
                                 screen = target
-                            }
-                        }
-
-                        // Loads all episodes of a group, then opens the player at the chosen one.
-                        val playGroup: (SeriesGroup, Long?, Screen) -> Unit = { group, startId, backTo ->
-                            ChannelRepository.fetchByIds(group.episodeIds) { items ->
-                                val playable = items.filter { it.isVideo && it.videoFileId != 0 }
-                                if (playable.isNotEmpty()) {
-                                    val index = if (startId == null) {
-                                        0
-                                    } else {
-                                        playable.indexOfFirst { it.messageId == startId }.coerceAtLeast(0)
-                                    }
-                                    screen = Screen.StreamEpisodes(
-                                        seriesId = group.id,
-                                        items = playable,
-                                        startIndex = index,
-                                        backTo = backTo,
-                                        groupTitle = group.title,
-                                        offline = false
-                                    )
-                                }
                             }
                         }
 
@@ -253,15 +229,17 @@ class MainActivity : ComponentActivity() {
                                     is Screen.Home -> HomeScreen(
                                         onOpenMenu = { screen = Screen.Me },
                                         onOpenSearch = { screen = Screen.Search },
-                                        onOpenSeries = { id -> screen = Screen.Series(id) },
-                                        onPlayGroup = { group, startId -> playGroup(group, startId, Screen.Home) },
+                                        onOpenSeries = { id -> screen = Screen.Watch(groupId = id, backTo = Screen.Home) },
+                                        onPlayGroup = { group, startId ->
+                                            screen = Screen.Watch(groupId = group.id, startMessageId = startId, backTo = Screen.Home)
+                                        },
                                         onEditFeatured = { screen = Screen.EditFeatured },
                                         onEditLatest = { screen = Screen.EditLatest },
                                         modifier = bottom
                                     )
                                     is Screen.Search -> SearchScreen(
                                         onBack = { screen = Screen.Home },
-                                        onOpenSeries = { id -> screen = Screen.Series(id) },
+                                        onOpenSeries = { id -> screen = Screen.Watch(groupId = id, backTo = Screen.Search) },
                                         onPlayVideo = { fileId -> screen = Screen.Stream(fileId, Screen.Search) },
                                         modifier = bottom
                                     )
@@ -290,35 +268,16 @@ class MainActivity : ComponentActivity() {
                                         onBack = { screen = Screen.Me },
                                         modifier = bottom
                                     )
-                                    is Screen.Series -> SeriesScreen(
-                                        seriesId = s.id,
-                                        onBack = { screen = Screen.Home },
-                                        onPlayEpisodes = { items, startIndex ->
-                                            val title = allSeries.firstOrNull { it.id == s.id }?.title
-                                            screen = Screen.StreamEpisodes(
-                                                seriesId = s.id,
-                                                items = items,
-                                                startIndex = startIndex,
-                                                backTo = Screen.Series(s.id),
-                                                groupTitle = title,
-                                                offline = false
-                                            )
-                                        },
-                                        onSaveOffline = saveOffline,
-                                        modifier = bottom
+                                    is Screen.Watch -> WatchScreen(
+                                        groupId = s.groupId,
+                                        startMessageId = s.startMessageId,
+                                        offline = s.offline,
+                                        offlineItems = s.offlineItems,
+                                        offlineTitle = s.offlineTitle,
+                                        onBack = { screen = s.backTo },
+                                        onOpenGroup = { id -> screen = Screen.Watch(groupId = id, backTo = s) },
+                                        modifier = Modifier
                                     )
-                                    is Screen.StreamEpisodes -> Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-                                        StreamingPlayerScreen(
-                                            items = s.items,
-                                            startIndex = s.startIndex,
-                                            onBack = { screen = s.backTo },
-                                            modifier = Modifier,
-                                            groupId = s.seriesId,
-                                            groupTitle = s.groupTitle,
-                                            offline = s.offline,
-                                            onOpenGroup = { id -> screen = Screen.Series(id) }
-                                        )
-                                    }
                                     is Screen.Downloads -> DownloadsScreen(
                                         onOpenGroup = { key -> screen = Screen.DownloadedGroup(key) },
                                         modifier = bottom
@@ -327,13 +286,16 @@ class MainActivity : ComponentActivity() {
                                         groupKey = s.key,
                                         onBack = { screen = Screen.Downloads },
                                         onPlay = { items, startIndex, title ->
-                                            screen = Screen.StreamEpisodes(
-                                                seriesId = s.key,
-                                                items = items,
-                                                startIndex = startIndex,
+                                            // groupKeyFor() prefixes a live group's key with "g_"; a single ungrouped
+                                            // downloaded video gets "v_<fileId>" instead - no live group to look up.
+                                            val gid = if (s.key.startsWith("g_")) s.key.removePrefix("g_") else null
+                                            screen = Screen.Watch(
+                                                groupId = gid,
+                                                startMessageId = items.getOrNull(startIndex)?.messageId,
                                                 backTo = Screen.DownloadedGroup(s.key),
-                                                groupTitle = title,
-                                                offline = true
+                                                offline = true,
+                                                offlineItems = items,
+                                                offlineTitle = title
                                             )
                                         },
                                         modifier = bottom
@@ -361,7 +323,7 @@ class MainActivity : ComponentActivity() {
                                         onPlayVideo = { fileId -> screen = Screen.Stream(fileId, Screen.AdminVideos) },
                                         onSaveOffline = saveOffline,
                                         onOpenSettings = { screen = Screen.Settings },
-                                        onOpenSeries = { id -> screen = Screen.Series(id) }
+                                        onOpenSeries = { id -> screen = Screen.Watch(groupId = id, backTo = Screen.AdminVideos) }
                                     )
                                 }
                             }
