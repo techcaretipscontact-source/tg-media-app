@@ -171,6 +171,43 @@ object ChannelRepository {
         loadMore()
     }
 
+    /** Re-reads the newest page while the current list stays on screen. */
+    fun refresh(onDone: (Boolean) -> Unit) {
+        if (_state.value !is ChannelState.Ready) {
+            onDone(false)
+            return
+        }
+        generation++
+        val gen = generation
+        busy.set(true)
+        val query = TdApi.SearchChatMessages(
+            chatId, null, "", null, 0L, 0, PAGE_SIZE, TdApi.SearchMessagesFilterPhotoAndVideo()
+        )
+        TelegramAuth.request(query) { r ->
+            if (gen != generation) {
+                onDone(false)
+                return@request
+            }
+            if (r is TdApi.FoundChatMessages) {
+                val newItems = r.messages.mapNotNull { toItem(it) }
+                nextFrom = r.nextFromMessageId
+                reachedEnd = nextFrom == 0L || r.messages.isEmpty()
+                currentQuery = ""
+                _state.update { cur ->
+                    if (cur is ChannelState.Ready) {
+                        cur.copy(items = newItems, loadingMore = false, endReached = reachedEnd, error = null, query = "")
+                    } else cur
+                }
+            } else {
+                _state.update { cur ->
+                    if (cur is ChannelState.Ready) cur.copy(loadingMore = false) else cur
+                }
+            }
+            busy.set(false)
+            onDone(r is TdApi.FoundChatMessages)
+        }
+    }
+
     fun loadMore() {
         val gen = generation
         if (_state.value !is ChannelState.Ready) return
