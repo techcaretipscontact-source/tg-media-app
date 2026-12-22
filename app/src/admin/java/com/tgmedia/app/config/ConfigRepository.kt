@@ -44,19 +44,21 @@ object ConfigRepository {
         }
     }
 
-    fun refresh() {
+    fun refresh(onDone: (Boolean) -> Unit = {}) {
         val chatId = configChatId()
         if (chatId == 0L) {
             _status.value = NOT_SET_MESSAGE
+            onDone(false)
             return
         }
         _status.value = "Loading overrides..."
         ensureChat(chatId) { problem ->
             if (problem != null) {
                 _status.value = problem
+                onDone(false)
                 return@ensureChat
             }
-            collectPage(chatId, 0L, linkedMapOf(), 0)
+            collectPage(chatId, 0L, linkedMapOf(), 0, onDone)
         }
     }
 
@@ -65,9 +67,10 @@ object ConfigRepository {
         _status.value = "Loaded " + acc.size + " override(s)."
     }
 
-    private fun collectPage(chatId: Long, fromMessageId: Long, acc: LinkedHashMap<Long, MediaOverride>, pageCount: Int) {
+    private fun collectPage(chatId: Long, fromMessageId: Long, acc: LinkedHashMap<Long, MediaOverride>, pageCount: Int, onDone: (Boolean) -> Unit) {
         if (pageCount >= 20) {
             finish(acc)
+            onDone(true)
             return
         }
         val query = TdApi.GetChatHistory()
@@ -78,8 +81,14 @@ object ConfigRepository {
         query.onlyLocal = false
 
         TelegramAuth.request(query) { r ->
-            if (r !is TdApi.Messages || r.messages.isNullOrEmpty()) {
+            if (r !is TdApi.Messages) {
+                if (_overrides.value.isEmpty()) finish(acc)
+                onDone(false)
+                return@request
+            }
+            if (r.messages.isNullOrEmpty()) {
                 finish(acc)
+                onDone(true)
                 return@request
             }
             for (m in r.messages) {
@@ -99,8 +108,9 @@ object ConfigRepository {
             val last = r.messages.last()
             if (last.id == fromMessageId) {
                 finish(acc)
+                onDone(true)
             } else {
-                collectPage(chatId, last.id, acc, pageCount + 1)
+                collectPage(chatId, last.id, acc, pageCount + 1, onDone)
             }
         }
     }
