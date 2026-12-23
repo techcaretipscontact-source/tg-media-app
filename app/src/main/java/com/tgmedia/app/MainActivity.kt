@@ -151,7 +151,7 @@ private fun Screen.bottomSpace(): Dp = when (this) {
     is Screen.SaveOffline -> 0.dp
     is Screen.Watch -> 0.dp
     is Screen.Search -> 0.dp
-    else -> 86.dp
+    else -> 76.dp
 }
 
 private val PLAYER_EASE = CubicBezierEasing(0.22f, 0.9f, 0.3f, 1f)
@@ -367,7 +367,7 @@ class MainActivity : ComponentActivity() {
                                     val place = if (mini) {
                                         Modifier
                                             .align(Alignment.BottomCenter)
-                                            .padding(start = 8.dp, end = 8.dp, bottom = if (barShown) 74.dp else 8.dp)
+                                            .padding(start = 8.dp, end = 8.dp, bottom = if (barShown) 64.dp else 8.dp)
                                             .graphicsLayer { translationY = -miniRise.value * 120.dp.toPx() }
                                     } else {
                                         Modifier
@@ -450,7 +450,7 @@ class MainActivity : ComponentActivity() {
                                                 screen = target
                                             }
                                         },
-                                        modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+                                        modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
                                         backdrop = backdrop
                                     )
                                 }
