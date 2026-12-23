@@ -434,10 +434,12 @@ fun Modifier.glassPressable(
     kind: TouchKind = TouchKind.Card,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
-    elevated: Boolean = true
+    elevated: Boolean = true,
+    // Draws this instead of the normal glass, for example the Liquid Glass lens.
+    lens: Modifier? = null
 ): Modifier {
     val glowKey = remember { Any() }
-    val surface = Modifier.glassSurfaceGlow(cornerRadius, elevated, glowKey)
+    val surface = lens ?: Modifier.glassSurfaceGlow(cornerRadius, elevated, glowKey)
     return this.touchFeel(
         surface = surface,
         kind = kind,
