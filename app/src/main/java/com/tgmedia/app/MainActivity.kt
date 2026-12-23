@@ -367,7 +367,7 @@ class MainActivity : ComponentActivity() {
                                     val place = if (mini) {
                                         Modifier
                                             .align(Alignment.BottomCenter)
-                                            .padding(start = 8.dp, end = 8.dp, bottom = if (barShown) 84.dp else 8.dp)
+                                            .padding(start = 8.dp, end = 8.dp, bottom = if (barShown) 74.dp else 8.dp)
                                             .graphicsLayer { translationY = -miniRise.value * 120.dp.toPx() }
                                     } else {
                                         Modifier
@@ -432,8 +432,8 @@ class MainActivity : ComponentActivity() {
                                         .background(
                                             Brush.verticalGradient(
                                                 0f to look.bg.copy(alpha = 0f),
-                                                0.45f to look.bg.copy(alpha = if (liquidActive) 0.25f else 0.85f),
-                                                1f to look.bg.copy(alpha = if (liquidActive) 0.6f else 1f)
+                                                0.45f to look.bg.copy(alpha = if (liquidActive) 0f else 0.85f),
+                                                1f to look.bg.copy(alpha = if (liquidActive) 0f else 1f)
                                             )
                                         )
                                         .padding(top = 30.dp)
