@@ -71,7 +71,7 @@ fun Modifier.liquidGlass(backdrop: LiquidBackdrop, cornerRadius: Dp): Modifier {
     val lens = remember { LensEffect() }
     var position by remember { mutableStateOf(Offset.Zero) }
     // A light tint keeps icons readable over bright posters.
-    val tint = if (look.isLight) Color.White.copy(alpha = 0.42f) else Color.Black.copy(alpha = 0.22f)
+    val tint = if (look.isLight) Color.White.copy(alpha = 0.62f) else Color.Black.copy(alpha = 0.42f)
 
     return this
         .onGloballyPositioned { position = it.positionInRoot() }
@@ -85,10 +85,11 @@ fun Modifier.liquidGlass(backdrop: LiquidBackdrop, cornerRadius: Dp): Modifier {
             lensLayer.renderEffect = lens.effect(
                 size = size,
                 radius = cornerRadius.toPx(),
-                bezel = 20.dp.toPx(),
-                strength = 24.dp.toPx(),
+                bezel = 12.dp.toPx(),
+                strength = 9.dp.toPx(),
                 ink = Color.Transparent,
-                fill = tint
+                fill = tint,
+                blur = 3.dp.toPx()
             )
             drawLayer(lensLayer)
         }
@@ -112,7 +113,7 @@ fun Modifier.liquidBubble(icons: GraphicsLayer, left: () -> Float, top: Int): Mo
         val y = top.toFloat()
         lensLayer.record(size = size.toIntSize()) {
             translate(-x, -y) {
-                scale(1.14f, pivot = Offset(x + size.width / 2f, y + size.height / 2f)) {
+                scale(1.06f, pivot = Offset(x + size.width / 2f, y + size.height / 2f)) {
                     drawLayer(icons)
                 }
             }
@@ -120,8 +121,8 @@ fun Modifier.liquidBubble(icons: GraphicsLayer, left: () -> Float, top: Int): Mo
         lensLayer.renderEffect = lens.effect(
             size = size,
             radius = size.height / 2f,
-            bezel = 14.dp.toPx(),
-            strength = 10.dp.toPx(),
+            bezel = 6.dp.toPx(),
+            strength = 2.dp.toPx(),
             ink = look.accent,
             fill = fill
         )
@@ -142,9 +143,10 @@ private class LensEffect {
         bezel: Float,
         strength: Float,
         ink: Color,
-        fill: Color
+        fill: Color,
+        blur: Float = 0f
     ): androidx.compose.ui.graphics.RenderEffect {
-        val next = listOf<Any>(size.width, size.height, radius, bezel, strength, ink, fill)
+        val next = listOf<Any>(size.width, size.height, radius, bezel, strength, ink, fill, blur)
         cached?.let { if (next == key) return it }
         shader.setFloatUniform("size", size.width, size.height)
         shader.setFloatUniform("radius", radius)
@@ -152,7 +154,12 @@ private class LensEffect {
         shader.setFloatUniform("strength", strength)
         shader.setFloatUniform("ink", ink.red, ink.green, ink.blue, ink.alpha)
         shader.setFloatUniform("fill", fill.red, fill.green, fill.blue, fill.alpha)
-        val result = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+        val bend = RenderEffect.createRuntimeShaderEffect(shader, "content")
+        val result = if (blur > 0f) {
+            RenderEffect.createChainEffect(bend, RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP))
+        } else {
+            bend
+        }.asComposeRenderEffect()
         key = next
         cached = result
         return result
@@ -192,9 +199,9 @@ half4 main(float2 coord) {
     float t = clamp(1.0 + d / bezel, 0.0, 1.0);
     float2 bend = g * (t * t * strength);
 
-    float4 red = float4(content.eval(coord - bend * 1.12));
+    float4 red = float4(content.eval(coord - bend * 1.03));
     float4 green = float4(content.eval(coord - bend));
-    float4 blue = float4(content.eval(coord - bend * 0.88));
+    float4 blue = float4(content.eval(coord - bend * 0.97));
     float3 color;
     float alpha;
     if (ink.a > 0.5) {
@@ -210,7 +217,7 @@ half4 main(float2 coord) {
     }
 
     float facing = abs(dot(g, normalize(float2(-0.6, -0.8))));
-    float rim = smoothstep(-bezel * 0.14, 0.0, d) * (0.18 + 0.62 * pow(facing, 3.0));
+    float rim = smoothstep(-bezel * 0.18, 0.0, d) * (0.10 + 0.35 * pow(facing, 3.0));
     color = color + float3(rim) * (1.0 - color);
     alpha = max(alpha, rim);
 
