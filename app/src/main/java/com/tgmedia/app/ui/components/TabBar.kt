@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
@@ -83,6 +85,8 @@ enum class MainTab(val label: String, val icon: ImageVector) {
 private val BUTTON_W = 78.dp
 private val BUTTON_H = 46.dp
 private val BAR_H = 56.dp
+// Three tabs side by side with a small edge, as in the HTML dock.
+private val BAR_W = BUTTON_W * 3 + 10.dp
 private val TAB_EASE = CubicBezierEasing(0.45f, 0f, 0.25f, 1f)
 
 /**
@@ -114,7 +118,7 @@ fun TabBar(
         label = "tabHeld"
     )
 
-    BoxWithConstraints(modifier = modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth().wrapContentWidth().width(BAR_W)) {
         val barWidthPx = with(density) { maxWidth.toPx() }
         val buttonPx = with(density) { BUTTON_W.toPx() }
         val gapPx = (barWidthPx - 3f * buttonPx) / 4f
@@ -170,7 +174,7 @@ fun TabBar(
         val surface = if (liquid && backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Modifier
                 .drawBehind {
-                    drawOutsideShadow(size.height / 2f, 5.dp.toPx(), Color.Black.copy(alpha = 0.18f))
+                    drawOutsideShadow(size.height / 2f, 8.dp.toPx(), Color.Black.copy(alpha = 0.08f))
                 }
                 .liquidGlass(backdrop, BAR_H / 2)
         } else {
