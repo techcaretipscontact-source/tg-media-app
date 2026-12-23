@@ -63,6 +63,8 @@ import com.tgmedia.app.ui.auth.AuthScreen
 import com.tgmedia.app.ui.channel.ChannelScreen
 import com.tgmedia.app.ui.components.MainTab
 import com.tgmedia.app.ui.components.TabBar
+import com.tgmedia.app.ui.components.liquidBackdropSource
+import com.tgmedia.app.ui.components.rememberLiquidBackdrop
 import com.tgmedia.app.ui.downloads.DownloadedGroupScreen
 import com.tgmedia.app.ui.downloads.DownloadsScreen
 import com.tgmedia.app.ui.home.HomeScreen
@@ -248,10 +250,15 @@ class MainActivity : ComponentActivity() {
                             Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
                         }
 
+                        // The pages are recorded here so the tab bar glass can bend them.
+                        val backdrop = rememberLiquidBackdrop()
+                        val liquidActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            !look.solid && look.settings.liquid && !look.settings.lite
+
                         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
                             AnimatedContent(
                                 targetState = screen,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().liquidBackdropSource(backdrop),
                                 transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(160)) },
                                 label = "screen"
                             ) { s ->
@@ -425,8 +432,8 @@ class MainActivity : ComponentActivity() {
                                         .background(
                                             Brush.verticalGradient(
                                                 0f to look.bg.copy(alpha = 0f),
-                                                0.45f to look.bg.copy(alpha = 0.85f),
-                                                1f to look.bg
+                                                0.45f to look.bg.copy(alpha = if (liquidActive) 0.25f else 0.85f),
+                                                1f to look.bg.copy(alpha = if (liquidActive) 0.6f else 1f)
                                             )
                                         )
                                         .padding(top = 30.dp)
@@ -443,7 +450,8 @@ class MainActivity : ComponentActivity() {
                                                 screen = target
                                             }
                                         },
-                                        modifier = Modifier.padding(top = 6.dp, bottom = 14.dp)
+                                        modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+                                        backdrop = backdrop
                                     )
                                 }
                             }
