@@ -19,7 +19,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,7 +49,8 @@ import com.tgmedia.app.telegram.MediaItem
 import com.tgmedia.app.ui.channel.ThumbnailImage
 import com.tgmedia.app.ui.components.GlassIconButton
 import com.tgmedia.app.ui.components.glassSurface
-import com.tgmedia.app.ui.components.pressableCard
+import com.tgmedia.app.ui.components.TouchKind
+import com.tgmedia.app.ui.components.glassPressable
 import com.tgmedia.app.ui.components.rubberBand
 import com.tgmedia.app.ui.series.SeriesCard
 import com.tgmedia.app.ui.theme.LocalAppLook
@@ -161,7 +161,8 @@ fun SearchScreen(
 @Composable
 private fun VideoRow(item: MediaItem, overrideTitle: String?, overrideThumb: Int, onClick: () -> Unit) {
     val title = overrideTitle?.takeIf { it.isNotBlank() } ?: item.caption
-    Card(modifier = Modifier.fillMaxWidth().pressableCard(onClick = onClick)) {
+    val look = LocalAppLook.current
+    Box(modifier = Modifier.fillMaxWidth().glassPressable(look.radius, TouchKind.Card, onClick = onClick)) {
         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             ThumbnailImage(
                 miniThumbnail = if (overrideThumb != 0) null else item.miniThumbnail,
