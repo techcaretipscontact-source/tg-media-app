@@ -75,6 +75,7 @@ private fun EditDialog(messageId: Long, currentTitle: String, onDismiss: () -> U
     var title by remember { mutableStateOf(currentTitle) }
     var pickedPath by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
+    var clearThumb by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -85,6 +86,7 @@ private fun EditDialog(messageId: Long, currentTitle: String, onDismiss: () -> U
                 val path = withContext(Dispatchers.IO) { prepareImage(context, uri) }
                 if (path != null) {
                     pickedPath = path
+                    clearThumb = false
                     preview = withContext(Dispatchers.IO) {
                         val o = BitmapFactory.Options()
                         o.inSampleSize = 4
@@ -100,7 +102,7 @@ private fun EditDialog(messageId: Long, currentTitle: String, onDismiss: () -> U
     fun save() {
         val newTitle = title.trim()
         val path = pickedPath
-        if (path == null && newTitle == currentTitle.trim()) {
+        if (path == null && !clearThumb && newTitle == currentTitle.trim()) {
             onDismiss()
             return
         }
@@ -124,7 +126,7 @@ private fun EditDialog(messageId: Long, currentTitle: String, onDismiss: () -> U
         if (path != null) {
             ConfigRepository.submitPhotoOverride(messageId, newTitle, path, done)
         } else {
-            ConfigRepository.submitTextOverride(messageId, newTitle, done)
+            ConfigRepository.submitTextOverride(messageId, newTitle, clearThumb, done)
         }
     }
 
@@ -175,6 +177,16 @@ private fun EditDialog(messageId: Long, currentTitle: String, onDismiss: () -> U
                             )
                         }
                     }
+                }
+                TextButton(
+                    onClick = {
+                        clearThumb = true
+                        pickedPath = null
+                        preview = null
+                    },
+                    enabled = !saving
+                ) {
+                    Text(if (clearThumb) "Original thumbnail selected. Tap Save." else "Use original thumbnail")
                 }
                 val e = error
                 if (e != null) {
