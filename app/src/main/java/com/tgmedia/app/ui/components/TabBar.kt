@@ -82,7 +82,12 @@ private val TAB_EASE = CubicBezierEasing(0.45f, 0f, 0.25f, 1f)
  * and dragging a finger across the bar switches tabs while it is held.
  */
 @Composable
-fun TabBar(selected: MainTab, onSelect: (MainTab) -> Unit, modifier: Modifier = Modifier) {
+fun TabBar(
+    selected: MainTab,
+    onSelect: (MainTab) -> Unit,
+    modifier: Modifier = Modifier,
+    backdrop: LiquidBackdrop? = null
+) {
     val look = LocalAppLook.current
     val density = LocalDensity.current
     val reduceMotion = rememberReduceMotion()
@@ -152,6 +157,9 @@ fun TabBar(selected: MainTab, onSelect: (MainTab) -> Unit, modifier: Modifier = 
                     scaleX = 1f + 0.025f * heldAmount
                     scaleY = 1f + 0.05f * heldAmount
                 }
+                .then(
+                    if (backdrop != null) Modifier.liquidGlass(backdrop, look.radius + 6.dp) else Modifier
+                )
                 .glassSurfaceGlow(look.radius + 6.dp, true, glowKey)
                 .pointerInput(barWidthPx) {
                     awaitEachGesture {
