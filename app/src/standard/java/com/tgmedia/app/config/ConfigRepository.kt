@@ -26,7 +26,7 @@ object ConfigRepository {
         _status.value = "Loading overrides..."
         TelegramAuth.request(TdApi.SearchPublicChat(username)) { r ->
             if (r is TdApi.Chat) {
-                collectPage(r.id, 0L, linkedMapOf(), 0, onDone)
+                collectPage(r.id, 0L, linkedMapOf(), onDone)
             } else {
                 _status.value = "Could not open the config channel."
                 onDone(false)
@@ -39,12 +39,7 @@ object ConfigRepository {
         _status.value = "Loaded " + acc.size + " override(s)."
     }
 
-    private fun collectPage(chatId: Long, fromMessageId: Long, acc: LinkedHashMap<Long, MediaOverride>, pageCount: Int, onDone: (Boolean) -> Unit) {
-        if (pageCount >= 20) {
-            finish(acc)
-            onDone(true)
-            return
-        }
+    private fun collectPage(chatId: Long, fromMessageId: Long, acc: LinkedHashMap<Long, MediaOverride>, onDone: (Boolean) -> Unit) {
         val query = TdApi.GetChatHistory()
         query.chatId = chatId
         query.fromMessageId = fromMessageId
@@ -82,7 +77,7 @@ object ConfigRepository {
                 finish(acc)
                 onDone(true)
             } else {
-                collectPage(chatId, last.id, acc, pageCount + 1, onDone)
+                collectPage(chatId, last.id, acc, onDone)
             }
         }
     }
