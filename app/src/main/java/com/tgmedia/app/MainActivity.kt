@@ -63,6 +63,7 @@ import com.tgmedia.app.ui.auth.AuthScreen
 import com.tgmedia.app.ui.channel.ChannelScreen
 import com.tgmedia.app.ui.components.MainTab
 import com.tgmedia.app.ui.components.TabBar
+import com.tgmedia.app.ui.components.ambientGlow
 import com.tgmedia.app.ui.components.liquidBackdropSource
 import com.tgmedia.app.ui.components.rememberLiquidBackdrop
 import com.tgmedia.app.ui.downloads.DownloadedGroupScreen
@@ -258,7 +259,7 @@ class MainActivity : ComponentActivity() {
                         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
                             AnimatedContent(
                                 targetState = screen,
-                                modifier = Modifier.fillMaxSize().liquidBackdropSource(backdrop),
+                                modifier = Modifier.fillMaxSize().liquidBackdropSource(backdrop).ambientGlow(look),
                                 transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(160)) },
                                 label = "screen"
                             ) { s ->
