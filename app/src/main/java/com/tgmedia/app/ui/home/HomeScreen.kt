@@ -62,6 +62,7 @@ import com.tgmedia.app.ui.components.rememberLiquidBackdrop
 import com.tgmedia.app.ui.components.pressable
 import com.tgmedia.app.ui.components.rubberBand
 import com.tgmedia.app.ui.theme.LocalAppLook
+import com.tgmedia.app.ui.theme.ThemeMode
 
 private val CATEGORIES = listOf("All", "Series", "Movies", "FanDub")
 
@@ -335,8 +336,12 @@ private fun HomeTopBar(
 ) {
     val look = LocalAppLook.current
     val liquid = liquidGlassActive()
-    // White text sits on these, so the tint stays dark in every theme.
-    val tint = Color.Black.copy(alpha = 0.28f)
+    // White text sits on these, so every theme gets a tint that keeps it readable.
+    val tint = when (look.settings.mode) {
+        ThemeMode.Light -> Color.Black.copy(alpha = 0.42f)
+        ThemeMode.Dark -> Color.Black.copy(alpha = 0.28f)
+        ThemeMode.Amoled -> Color(0xFF26262B).copy(alpha = 0.55f)
+    }
     val refreshIcon: @Composable () -> Unit = {
         if (refreshing) {
             CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
