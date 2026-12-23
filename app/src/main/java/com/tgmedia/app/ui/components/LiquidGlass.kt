@@ -65,13 +65,18 @@ fun liquidGlassActive(): Boolean {
 /** Clear glass that bends the page behind it. Call only when [liquidGlassActive] is true. */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
-fun Modifier.liquidGlass(backdrop: LiquidBackdrop, cornerRadius: Dp): Modifier {
+fun Modifier.liquidGlass(
+    backdrop: LiquidBackdrop,
+    cornerRadius: Dp,
+    tintOverride: Color? = null
+): Modifier {
     val look = LocalAppLook.current
     val lensLayer = rememberGraphicsLayer()
     val lens = remember { LensEffect() }
     var position by remember { mutableStateOf(Offset.Zero) }
     // A light tint keeps icons readable over bright posters.
-    val tint = if (look.isLight) Color.White.copy(alpha = 0.62f) else Color.Black.copy(alpha = 0.42f)
+    val tint = tintOverride
+        ?: if (look.isLight) Color.White.copy(alpha = 0.62f) else Color.Black.copy(alpha = 0.42f)
 
     return this
         .onGloballyPositioned { position = it.positionInRoot() }
