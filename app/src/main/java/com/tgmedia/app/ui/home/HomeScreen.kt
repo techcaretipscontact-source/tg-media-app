@@ -54,6 +54,11 @@ import com.tgmedia.app.telegram.MediaItem
 import com.tgmedia.app.ui.components.GlassIconButton
 import com.tgmedia.app.ui.components.TouchKind
 import com.tgmedia.app.ui.components.glassPressable
+import com.tgmedia.app.ui.components.LiquidBackdrop
+import com.tgmedia.app.ui.components.liquidBackdropSource
+import com.tgmedia.app.ui.components.liquidGlass
+import com.tgmedia.app.ui.components.liquidGlassActive
+import com.tgmedia.app.ui.components.rememberLiquidBackdrop
 import com.tgmedia.app.ui.components.pressable
 import com.tgmedia.app.ui.components.rubberBand
 import com.tgmedia.app.ui.theme.LocalAppLook
@@ -190,6 +195,9 @@ fun HomeScreen(
         SeriesRepository.refresh()
     }
 
+    // The list is recorded so the top bar glass can bend it.
+    val topBackdrop = rememberLiquidBackdrop()
+
     Box(modifier = modifier.fillMaxSize()) {
         when (val st = state) {
             is ChannelState.Idle, is ChannelState.Loading -> CenterBox {
@@ -206,7 +214,7 @@ fun HomeScreen(
             }
             is ChannelState.Ready -> {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize().rubberBand(),
+                    modifier = Modifier.fillMaxSize().liquidBackdropSource(topBackdrop).rubberBand(),
                     contentPadding = PaddingValues(bottom = 110.dp)
                 ) {
                     item(key = "hero") {
@@ -288,6 +296,7 @@ fun HomeScreen(
             refreshing = refreshing,
             onRefresh = refresh,
             onOpenSearch = onOpenSearch,
+            backdrop = topBackdrop,
             modifier = Modifier.align(Alignment.TopCenter)
         )
     }
@@ -317,8 +326,25 @@ private fun MessageWithRetry(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun HomeTopBar(refreshing: Boolean, onRefresh: () -> Unit, onOpenSearch: () -> Unit, modifier: Modifier = Modifier) {
+private fun HomeTopBar(
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
+    onOpenSearch: () -> Unit,
+    backdrop: LiquidBackdrop,
+    modifier: Modifier = Modifier
+) {
     val look = LocalAppLook.current
+    val liquid = liquidGlassActive()
+    // White text sits on these, so the tint stays dark in every theme.
+    val tint = Color.Black.copy(alpha = 0.28f)
+    val refreshIcon: @Composable () -> Unit = {
+        if (refreshing) {
+            CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+        } else {
+            Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Color.White)
+        }
+    }
+    val searchLens = if (liquid) Modifier.liquidGlass(backdrop, look.radius, tint) else null
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -326,24 +352,30 @@ private fun HomeTopBar(refreshing: Boolean, onRefresh: () -> Unit, onOpenSearch:
             .padding(top = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        GlassIconButton(
-            onClick = onRefresh,
-            modifier = Modifier.background(Color.Black.copy(alpha = 0.28f), CircleShape),
-            size = 48.dp
-        ) {
-            if (refreshing) {
-                CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
-            } else {
-                Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Color.White)
-            }
+        if (liquid) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .pressable(onClick = onRefresh)
+                    .liquidGlass(backdrop, 24.dp, tint),
+                contentAlignment = Alignment.Center
+            ) { refreshIcon() }
+        } else {
+            GlassIconButton(
+                onClick = onRefresh,
+                modifier = Modifier.background(tint, CircleShape),
+                size = 48.dp
+            ) { refreshIcon() }
         }
         Spacer(Modifier.width(12.dp))
         Row(
             modifier = Modifier
                 .weight(1f)
                 .height(48.dp)
-                .glassPressable(look.radius, TouchKind.TopBar, onClick = onOpenSearch)
-                .background(Color.Black.copy(alpha = 0.28f), RoundedCornerShape(look.radius))
+                .glassPressable(look.radius, TouchKind.TopBar, onClick = onOpenSearch, lens = searchLens)
+                .then(
+                    if (liquid) Modifier else Modifier.background(tint, RoundedCornerShape(look.radius))
+                )
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
