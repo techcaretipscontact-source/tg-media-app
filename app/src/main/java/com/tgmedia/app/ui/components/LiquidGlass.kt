@@ -29,6 +29,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toIntSize
 import com.tgmedia.app.ui.theme.LocalAppLook
+import com.tgmedia.app.ui.theme.ThemeMode
+import com.tgmedia.app.ui.theme.AppLook
+import androidx.compose.ui.graphics.Brush
 import kotlin.math.roundToInt
 
 /** A recording of the page, which glass surfaces drawn on top of it can bend and blur. */
@@ -54,6 +57,33 @@ fun Modifier.liquidBackdropSource(backdrop: LiquidBackdrop): Modifier = this
         drawLayer(backdrop.layer)
     }
 
+/** Soft coloured light behind the pages, so glass cards have something to show. */
+fun Modifier.ambientGlow(look: AppLook): Modifier {
+    if (look.solid) return this
+    val strength = when (look.settings.mode) {
+        ThemeMode.Light -> 0.16f
+        ThemeMode.Dark -> 0.20f
+        ThemeMode.Amoled -> 0.12f
+    }
+    return this.drawBehind {
+        fun spot(color: Color, x: Float, y: Float) {
+            val center = Offset(size.width * x, size.height * y)
+            val radius = size.width * 0.75f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(color.copy(alpha = strength), color.copy(alpha = 0f)),
+                    center = center,
+                    radius = radius
+                ),
+                radius = radius,
+                center = center
+            )
+        }
+        spot(look.accent, 0.1f, 0.36f)
+        spot(Color(0xFFC82B52), 0.95f, 0.66f)
+    }
+}
+
 /** True when the real lens can run: Android 13+, Glass surface, Liquid on, Lite off. */
 @Composable
 fun liquidGlassActive(): Boolean {
@@ -75,8 +105,12 @@ fun Modifier.liquidGlass(
     val lens = remember { LensEffect() }
     var position by remember { mutableStateOf(Offset.Zero) }
     // A light tint keeps icons readable over bright posters.
-    val tint = tintOverride
-        ?: if (look.isLight) Color.White.copy(alpha = 0.62f) else Color.Black.copy(alpha = 0.42f)
+    // Each theme needs its own tint: black glass on a black page would disappear.
+    val tint = tintOverride ?: when (look.settings.mode) {
+        ThemeMode.Light -> Color.White.copy(alpha = 0.62f)
+        ThemeMode.Dark -> Color.Black.copy(alpha = 0.38f)
+        ThemeMode.Amoled -> Color.White.copy(alpha = 0.08f)
+    }
 
     return this
         .onGloballyPositioned { position = it.positionInRoot() }
