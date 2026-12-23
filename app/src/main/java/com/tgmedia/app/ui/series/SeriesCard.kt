@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.series
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -7,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,7 +26,9 @@ import com.tgmedia.app.series.SeriesGroup
 import com.tgmedia.app.telegram.ChannelRepository
 import com.tgmedia.app.telegram.MediaItem
 import com.tgmedia.app.ui.channel.ThumbnailImage
-import com.tgmedia.app.ui.components.pressableCard
+import com.tgmedia.app.ui.components.TouchKind
+import com.tgmedia.app.ui.components.glassPressable
+import com.tgmedia.app.ui.theme.LocalAppLook
 
 // Moved out of the old SeriesScreen.kt (now deleted - replaced by the Watch page) because
 // SearchScreen and ChannelScreen still use this card to open a group.
@@ -53,7 +55,8 @@ fun SeriesCard(series: SeriesGroup, onClick: () -> Unit) {
     }
     val mini = if (series.coverFileId != 0 || firstOverrideThumb != 0) null else firstItem?.miniThumbnail
 
-    Card(modifier = Modifier.fillMaxWidth().pressableCard(onClick = onClick)) {
+    val look = LocalAppLook.current
+    Box(modifier = Modifier.fillMaxWidth().glassPressable(look.radius, TouchKind.Card, onClick = onClick)) {
         Row(modifier = Modifier.padding(12.dp)) {
             ThumbnailImage(miniThumbnail = mini, thumbnailFileId = coverId)
             Spacer(Modifier.width(12.dp))
