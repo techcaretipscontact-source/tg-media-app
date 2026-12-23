@@ -1,6 +1,14 @@
 package com.tgmedia.app.ui.components
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
@@ -73,8 +81,8 @@ enum class MainTab(val label: String, val icon: ImageVector) {
 }
 
 private val BUTTON_W = 78.dp
-private val BUTTON_H = 50.dp
-private val BAR_H = 66.dp
+private val BUTTON_H = 46.dp
+private val BAR_H = 56.dp
 private val TAB_EASE = CubicBezierEasing(0.45f, 0f, 0.25f, 1f)
 
 /**
@@ -94,6 +102,8 @@ fun TabBar(
     val currentOnSelect by rememberUpdatedState(onSelect)
     val tabs = remember { MainTab.values().toList() }
     var held by remember { mutableStateOf(false) }
+    val liquid = backdrop != null && liquidGlassActive()
+    val iconsLayer = rememberGraphicsLayer()
     val glowKey = remember { Any() }
     val glowScope = rememberCoroutineScope()
     val glowOn = look.settings.glow && !look.solid && !reduceMotion
@@ -123,7 +133,7 @@ fun TabBar(
                 firstLayout = false
             } else {
                 val w = look.wobble
-                launch { pillX.animateTo(target, tween(270, easing = TAB_EASE)) }
+                launch { pillX.animateTo(target, spring(dampingRatio = 0.7f, stiffness = 340f)) }
                 launch {
                     pillScaleX.animateTo(
                         1f,
@@ -149,6 +159,24 @@ fun TabBar(
             }
         }
 
+        val minX = gapPx
+        val maxX = gapPx * 3f + buttonPx * 2f
+        val gestureScope = rememberCoroutineScope()
+
+        fun homeOf(index: Int): Float = gapPx * (index + 1) + buttonPx * index
+
+        fun nearest(x: Float): Int = (0..2).minByOrNull { abs(x - (homeOf(it) + buttonPx / 2f)) } ?: 0
+
+        val surface = if (liquid && backdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Modifier
+                .drawBehind {
+                    drawOutsideShadow(size.height / 2f, 5.dp.toPx(), Color.Black.copy(alpha = 0.18f))
+                }
+                .liquidGlass(backdrop, BAR_H / 2)
+        } else {
+            Modifier.glassSurfaceGlow(look.radius + 6.dp, true, glowKey)
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -157,10 +185,7 @@ fun TabBar(
                     scaleX = 1f + 0.025f * heldAmount
                     scaleY = 1f + 0.05f * heldAmount
                 }
-                .then(
-                    if (backdrop != null) Modifier.liquidGlass(backdrop, look.radius + 6.dp) else Modifier
-                )
-                .glassSurfaceGlow(look.radius + 6.dp, true, glowKey)
+                .then(surface)
                 .pointerInput(barWidthPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -169,54 +194,91 @@ fun TabBar(
                             glowScope.launch { GlowState.show(glowKey, down.position.x, down.position.y) }
                         }
 
-                        fun pick(x: Float) {
-                            var best = 0
-                            var bestDistance = Float.MAX_VALUE
-                            for (i in 0..2) {
-                                val center = gapPx * (i + 1) + buttonPx * i + buttonPx / 2f
-                                val distance = abs(x - center)
-                                if (distance < bestDistance) {
-                                    bestDistance = distance
-                                    best = i
-                                }
+                        // Only the bubble follows the finger. The page changes once, on release,
+                        // so sliding stays smooth.
+                        fun follow(x: Float) {
+                            val target = (x - buttonPx / 2f).coerceIn(minX, maxX)
+                            gestureScope.launch {
+                                pillX.animateTo(target, spring(dampingRatio = 0.8f, stiffness = 900f))
                             }
-                            currentOnSelect(tabs[best])
                         }
 
-                        pick(down.position.x)
+                        var lastX = down.position.x
+                        var lastTime = down.uptimeMillis
+                        follow(lastX)
+
                         var pressed = true
                         while (pressed) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull()
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
                             if (change == null) {
                                 pressed = false
                             } else {
                                 pressed = change.pressed
                                 if (pressed) {
-                                    pick(change.position.x)
+                                    val dt = (change.uptimeMillis - lastTime).coerceAtLeast(1L)
+                                    val speed = abs(change.position.x - lastX) / dt * 1000f / density.density
+                                    lastX = change.position.x
+                                    lastTime = change.uptimeMillis
+                                    follow(lastX)
+                                    if (!reduceMotion) {
+                                        val stretch = (speed * 0.00038f).coerceAtMost(0.28f)
+                                        gestureScope.launch { pillScaleX.snapTo(1f + stretch) }
+                                        gestureScope.launch { pillScaleY.snapTo(1f - stretch * 0.4f) }
+                                    }
                                     GlowState.move(glowKey, change.position.x, change.position.y)
                                 }
                             }
                         }
+
                         held = false
+                        val index = nearest(lastX)
+                        gestureScope.launch {
+                            pillX.animateTo(homeOf(index), spring(dampingRatio = 0.7f, stiffness = 340f))
+                        }
+                        gestureScope.launch { pillScaleX.animateTo(1f, spring(dampingRatio = 0.5f)) }
+                        gestureScope.launch { pillScaleY.animateTo(1f, spring(dampingRatio = 0.5f)) }
+                        currentOnSelect(tabs[index])
                         if (glowOn) {
                             glowScope.launch { GlowState.release(glowKey) }
                         }
                     }
                 }
         ) {
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset(pillX.value.roundToInt(), pillTopPx) }
-                    .size(BUTTON_W, BUTTON_H)
-                    .graphicsLayer {
-                        scaleX = pillScaleX.value
-                        scaleY = pillScaleY.value
-                    }
-                    .pillStyle(look, heldAmount)
-            )
+            val pillPlace = Modifier
+                .offset { IntOffset(pillX.value.roundToInt(), pillTopPx) }
+                .size(BUTTON_W, BUTTON_H)
+                .graphicsLayer {
+                    scaleX = pillScaleX.value
+                    scaleY = pillScaleY.value
+                }
+
+            if (!liquid) {
+                Box(modifier = pillPlace.pillStyle(look, heldAmount))
+            }
             Row(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        if (!liquid) {
+                            drawContent()
+                        } else {
+                            iconsLayer.record { this@drawWithContent.drawContent() }
+                            // Cut the icons out under the bubble; the bubble draws them itself.
+                            val w = BUTTON_W.toPx() * pillScaleX.value
+                            val h = BUTTON_H.toPx() * pillScaleY.value
+                            val cx = pillX.value + BUTTON_W.toPx() / 2f
+                            val cy = pillTopPx + BUTTON_H.toPx() / 2f
+                            val hole = Path().apply {
+                                addRoundRect(
+                                    RoundRect(
+                                        cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f,
+                                        CornerRadius(h / 2f, h / 2f)
+                                    )
+                                )
+                            }
+                            clipPath(hole, clipOp = ClipOp.Difference) { drawLayer(iconsLayer) }
+                        }
+                    },
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -228,6 +290,9 @@ fun TabBar(
                         onTap = { currentOnSelect(tab) }
                     )
                 }
+            }
+            if (liquid && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Box(modifier = pillPlace.liquidBubble(iconsLayer, { pillX.value }, pillTopPx))
             }
         }
     }
@@ -258,11 +323,12 @@ private fun TabButton(tab: MainTab, isSelected: Boolean, look: AppLook, onTap: (
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(tab.icon, contentDescription = null, tint = color, modifier = Modifier.size(24.dp))
+        Icon(tab.icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
         Text(
             text = tab.label,
             color = color,
-            fontSize = 11.sp,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
         )
     }
