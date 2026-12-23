@@ -65,6 +65,16 @@ object TelegramAuth {
                 FileUpdates.emit(obj.file)
                 TdFileStateRegistry.update(obj.file)
             }
+            is TdApi.UpdateMessageSendSucceeded -> {
+                SendTracker.finished(obj.message.chatId, obj.oldMessageId, null)
+            }
+            is TdApi.UpdateMessageSendFailed -> {
+                SendTracker.finished(
+                    obj.message.chatId,
+                    obj.oldMessageId,
+                    "Send failed: " + obj.error.message + " (" + obj.error.code + ")"
+                )
+            }
             else -> {}
         }
     }
