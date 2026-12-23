@@ -16,6 +16,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -24,8 +26,10 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toIntSize
 import com.tgmedia.app.ui.theme.LocalAppLook
+import kotlin.math.roundToInt
 
 /** A recording of the page, which glass surfaces drawn on top of it can bend and blur. */
 @Stable
@@ -50,26 +54,24 @@ fun Modifier.liquidBackdropSource(backdrop: LiquidBackdrop): Modifier = this
         drawLayer(backdrop.layer)
     }
 
-/**
- * Liquid Glass lens behind a rounded surface. Needs Android 13+, the Glass surface setting,
- * the Liquid setting on and Lite off. Otherwise it does nothing and the normal glass stays.
- */
+/** True when the real lens can run: Android 13+, Glass surface, Liquid on, Lite off. */
 @Composable
-fun Modifier.liquidGlass(backdrop: LiquidBackdrop, cornerRadius: Dp): Modifier {
+fun liquidGlassActive(): Boolean {
     val look = LocalAppLook.current
-    val active = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         !look.solid && look.settings.liquid && !look.settings.lite
-    if (!active) return this
-    return liquidGlassLens(backdrop, cornerRadius)
 }
 
+/** Clear glass that bends the page behind it. Call only when [liquidGlassActive] is true. */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 @Composable
-private fun Modifier.liquidGlassLens(backdrop: LiquidBackdrop, cornerRadius: Dp): Modifier {
+fun Modifier.liquidGlass(backdrop: LiquidBackdrop, cornerRadius: Dp): Modifier {
     val look = LocalAppLook.current
     val lensLayer = rememberGraphicsLayer()
     val lens = remember { LensEffect() }
     var position by remember { mutableStateOf(Offset.Zero) }
+    // A light tint keeps icons readable over bright posters.
+    val tint = if (look.isLight) Color.White.copy(alpha = 0.42f) else Color.Black.copy(alpha = 0.22f)
 
     return this
         .onGloballyPositioned { position = it.positionInRoot() }
@@ -83,34 +85,74 @@ private fun Modifier.liquidGlassLens(backdrop: LiquidBackdrop, cornerRadius: Dp)
             lensLayer.renderEffect = lens.effect(
                 size = size,
                 radius = cornerRadius.toPx(),
-                bezel = 22.dpToPx(density),
-                strength = 18.dpToPx(density),
-                blur = 2.dpToPx(density)
-            ).asComposeRenderEffect()
+                bezel = 20.dp.toPx(),
+                strength = 24.dp.toPx(),
+                ink = Color.Transparent,
+                fill = tint
+            )
             drawLayer(lensLayer)
         }
 }
 
-private fun Int.dpToPx(density: Float): Float = this * density
+/**
+ * The moving bubble of the tab bar: a lens that magnifies and recolours the icons under it.
+ * [icons] is the recorded row of icons, [left] and [top] are the bubble's place inside the bar.
+ */
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+@Composable
+fun Modifier.liquidBubble(icons: GraphicsLayer, left: () -> Float, top: Int): Modifier {
+    val look = LocalAppLook.current
+    val lensLayer = rememberGraphicsLayer()
+    val lens = remember { LensEffect() }
+    val fill = if (look.isLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
 
-/** Keeps the shader and only rebuilds the effect when the size or shape changes. */
+    return this.drawBehind {
+        if (size.width < 1f || size.height < 1f) return@drawBehind
+        val x = left().roundToInt().toFloat()
+        val y = top.toFloat()
+        lensLayer.record(size = size.toIntSize()) {
+            translate(-x, -y) {
+                scale(1.14f, pivot = Offset(x + size.width / 2f, y + size.height / 2f)) {
+                    drawLayer(icons)
+                }
+            }
+        }
+        lensLayer.renderEffect = lens.effect(
+            size = size,
+            radius = size.height / 2f,
+            bezel = 14.dp.toPx(),
+            strength = 10.dp.toPx(),
+            ink = look.accent,
+            fill = fill
+        )
+        drawLayer(lensLayer)
+    }
+}
+
+/** Keeps the shader and only rebuilds the effect when something really changes. */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private class LensEffect {
     private val shader = RuntimeShader(LENS_SHADER)
-    private var key: List<Float> = emptyList()
-    private var cached: RenderEffect? = null
+    private var key: List<Any> = emptyList()
+    private var cached: androidx.compose.ui.graphics.RenderEffect? = null
 
-    fun effect(size: Size, radius: Float, bezel: Float, strength: Float, blur: Float): RenderEffect {
-        val next = listOf(size.width, size.height, radius, bezel, strength, blur)
+    fun effect(
+        size: Size,
+        radius: Float,
+        bezel: Float,
+        strength: Float,
+        ink: Color,
+        fill: Color
+    ): androidx.compose.ui.graphics.RenderEffect {
+        val next = listOf<Any>(size.width, size.height, radius, bezel, strength, ink, fill)
         cached?.let { if (next == key) return it }
         shader.setFloatUniform("size", size.width, size.height)
         shader.setFloatUniform("radius", radius)
         shader.setFloatUniform("bezel", bezel)
         shader.setFloatUniform("strength", strength)
-        val result = RenderEffect.createChainEffect(
-            RenderEffect.createRuntimeShaderEffect(shader, "content"),
-            RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)
-        )
+        shader.setFloatUniform("ink", ink.red, ink.green, ink.blue, ink.alpha)
+        shader.setFloatUniform("fill", fill.red, fill.green, fill.blue, fill.alpha)
+        val result = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
         key = next
         cached = result
         return result
@@ -123,6 +165,8 @@ uniform float2 size;
 uniform float radius;
 uniform float bezel;
 uniform float strength;
+uniform float4 ink;
+uniform float4 fill;
 
 float box(float2 p, float2 h, float r) {
     float2 q = abs(p) - h + r;
@@ -151,13 +195,26 @@ half4 main(float2 coord) {
     float4 red = float4(content.eval(coord - bend * 1.12));
     float4 green = float4(content.eval(coord - bend));
     float4 blue = float4(content.eval(coord - bend * 0.88));
-    float3 color = float3(red.r, green.g, blue.b);
+    float3 color;
+    float alpha;
+    if (ink.a > 0.5) {
+        // Bubble: paint the icons in the accent colour over a faint fill.
+        float3 cover = float3(red.a, green.a, blue.a);
+        float shape = max(cover.r, max(cover.g, cover.b));
+        color = ink.rgb * cover + fill.rgb * fill.a * (1.0 - shape);
+        alpha = shape + fill.a * (1.0 - shape);
+    } else {
+        // Bar: the bent page with a light tint.
+        color = mix(float3(red.r, green.g, blue.b), fill.rgb, fill.a);
+        alpha = 1.0;
+    }
 
     float facing = abs(dot(g, normalize(float2(-0.6, -0.8))));
-    float rim = smoothstep(-5.0, 0.0, d);
-    color += float3(pow(facing, 3.0) * rim * 0.45);
+    float rim = smoothstep(-bezel * 0.14, 0.0, d) * (0.18 + 0.62 * pow(facing, 3.0));
+    color = color + float3(rim) * (1.0 - color);
+    alpha = max(alpha, rim);
 
-    float alpha = clamp(-d, 0.0, 1.0);
-    return half4(float4(color * alpha, alpha));
+    float aa = clamp(-d, 0.0, 1.0);
+    return half4(float4(color, alpha) * aa);
 }
 """
