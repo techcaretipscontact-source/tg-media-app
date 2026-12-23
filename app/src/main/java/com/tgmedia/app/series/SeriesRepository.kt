@@ -114,7 +114,7 @@ object SeriesRepository {
         }
         TelegramAuth.request(TdApi.SearchPublicChat(username)) { r ->
             if (r is TdApi.Chat) {
-                collectPage(r.id, 0L, Collected(), 0, onDone)
+                collectPage(r.id, 0L, Collected(), onDone)
             } else {
                 onDone(false)
             }
@@ -168,12 +168,7 @@ object SeriesRepository {
         _badges.value = map
     }
 
-    private fun collectPage(chatId: Long, fromMessageId: Long, c: Collected, pageCount: Int, onDone: (Boolean) -> Unit) {
-        if (pageCount >= 20) {
-            finish(c)
-            onDone(true)
-            return
-        }
+    private fun collectPage(chatId: Long, fromMessageId: Long, c: Collected, onDone: (Boolean) -> Unit) {
         val query = TdApi.GetChatHistory()
         query.chatId = chatId
         query.fromMessageId = fromMessageId
@@ -201,7 +196,7 @@ object SeriesRepository {
                 finish(c)
                 onDone(true)
             } else {
-                collectPage(chatId, last.id, c, pageCount + 1, onDone)
+                collectPage(chatId, last.id, c, onDone)
             }
         }
     }
