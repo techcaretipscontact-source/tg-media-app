@@ -37,7 +37,10 @@ fun Modifier.glassSurfaceGlow(cornerRadius: Dp, elevated: Boolean = true, glowKe
     return this.drawBehind {
         val radiusPx = cornerRadius.toPx()
         if (elevated) {
-            val shadowColor = Color.Black.copy(alpha = if (look.isLight) 0.10f else 0.30f)
+            // Glass in the Light theme needs only a faint shadow, or it looks grey and heavy.
+            val shadowColor = Color.Black.copy(
+                alpha = if (!look.isLight) 0.30f else if (look.solid) 0.10f else 0.05f
+            )
             drawOutsideShadow(radiusPx, if (look.solid) 3.dp.toPx() else 6.dp.toPx(), shadowColor)
         }
         if (look.solid) {
