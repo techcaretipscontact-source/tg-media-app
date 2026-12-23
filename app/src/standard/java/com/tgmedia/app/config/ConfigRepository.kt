@@ -67,7 +67,9 @@ object ConfigRepository {
                     } else {
                         acc[parsed.first] = MediaOverride(
                             title = prev.title ?: parsed.second.title,
-                            thumbnailFileId = if (prev.thumbnailFileId != 0) prev.thumbnailFileId else parsed.second.thumbnailFileId
+                            // A newer "use original" hides every older custom picture.
+                            thumbnailFileId = if (prev.thumbnailFileId != 0 || prev.thumbCleared) prev.thumbnailFileId else parsed.second.thumbnailFileId,
+                            thumbCleared = prev.thumbCleared || (prev.thumbnailFileId == 0 && parsed.second.thumbCleared)
                         )
                     }
                 }
@@ -102,13 +104,14 @@ object ConfigRepository {
             val obj = JSONObject(jsonText)
             val targetId = obj.getLong("id")
             val title = if (obj.isNull("title")) null else obj.optString("title", null)
-            Pair(targetId, MediaOverride(title = title, thumbnailFileId = thumbFileId))
+            val cleared = obj.optBoolean("clearThumb", false)
+            Pair(targetId, MediaOverride(title = title, thumbnailFileId = thumbFileId, thumbCleared = cleared))
         } catch (t: Throwable) {
             null
         }
     }
 
-    fun submitTextOverride(targetMessageId: Long, title: String, onDone: (Boolean, String?) -> Unit) {
+    fun submitTextOverride(targetMessageId: Long, title: String, clearThumb: Boolean, onDone: (Boolean, String?) -> Unit) {
         onDone(false, "Not available in this build")
     }
 
