@@ -84,7 +84,7 @@ fun buildLook(s: ThemeSettings): AppLook {
     val edgeMul = when (s.mode) {
         ThemeMode.Light -> 0.45f
         ThemeMode.Dark -> 0.55f
-        ThemeMode.Amoled -> 0.5f
+        ThemeMode.Amoled -> 0.75f
     }
     val glassAlpha = (style.alpha * alphaMul).coerceAtMost(1f)
     val glassEdge = (style.edge * (0.6f + 0.4f * texture) * edgeMul).coerceAtMost(0.9f)
@@ -135,6 +135,9 @@ fun TGMediaTheme(content: @Composable () -> Unit) {
         }
     }
 
+    // Dialogs and menus are slightly see-through in Glass mode.
+    val popup = if (look.solid) look.solidCard else look.solidCard.copy(alpha = 0.92f)
+
     val scheme = if (look.isLight) {
         lightColorScheme(
             primary = look.accent,
@@ -147,8 +150,8 @@ fun TGMediaTheme(content: @Composable () -> Unit) {
             onSurfaceVariant = look.textSecondary,
             surfaceContainerLowest = look.bg,
             surfaceContainerLow = look.solidCard,
-            surfaceContainer = look.solidCard,
-            surfaceContainerHigh = look.solidCard,
+            surfaceContainer = popup,
+            surfaceContainerHigh = popup,
             surfaceContainerHighest = look.solidCard,
             outline = look.textSecondary,
             outlineVariant = look.text.copy(alpha = 0.12f)
@@ -165,8 +168,8 @@ fun TGMediaTheme(content: @Composable () -> Unit) {
             onSurfaceVariant = look.textSecondary,
             surfaceContainerLowest = look.bg,
             surfaceContainerLow = look.solidCard,
-            surfaceContainer = look.solidCard,
-            surfaceContainerHigh = look.solidCard,
+            surfaceContainer = popup,
+            surfaceContainerHigh = popup,
             surfaceContainerHighest = look.solidCard,
             outline = look.textSecondary,
             outlineVariant = look.text.copy(alpha = 0.12f)
