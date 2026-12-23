@@ -1,6 +1,7 @@
 package com.tgmedia.app.config
 
 import com.tgmedia.app.BuildConfig
+import com.tgmedia.app.telegram.SendTracker
 import com.tgmedia.app.telegram.TelegramAuth
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -77,7 +78,9 @@ object ConfigRepository {
                     } else {
                         acc[parsed.first] = MediaOverride(
                             title = prev.title ?: parsed.second.title,
-                            thumbnailFileId = if (prev.thumbnailFileId != 0) prev.thumbnailFileId else parsed.second.thumbnailFileId
+                            // A newer "use original" hides every older custom picture.
+                            thumbnailFileId = if (prev.thumbnailFileId != 0 || prev.thumbCleared) prev.thumbnailFileId else parsed.second.thumbnailFileId,
+                            thumbCleared = prev.thumbCleared || (prev.thumbnailFileId == 0 && parsed.second.thumbCleared)
                         )
                     }
                 }
@@ -112,7 +115,8 @@ object ConfigRepository {
             val obj = JSONObject(jsonText)
             val targetId = obj.getLong("id")
             val title = if (obj.isNull("title")) null else obj.optString("title", null)
-            Pair(targetId, MediaOverride(title = title, thumbnailFileId = thumbFileId))
+            val cleared = obj.optBoolean("clearThumb", false)
+            Pair(targetId, MediaOverride(title = title, thumbnailFileId = thumbFileId, thumbCleared = cleared))
         } catch (t: Throwable) {
             null
         }
@@ -129,7 +133,7 @@ object ConfigRepository {
             send.inputMessageContent = content
             TelegramAuth.request(send) { r ->
                 if (r is TdApi.Message) {
-                    onDone(true, null)
+                    SendTracker.await(r, onDone)
                 } else if (r is TdApi.Error) {
                     onDone(false, (r.message ?: "Unknown error") + " (" + r.code + ")")
                 } else {
@@ -139,10 +143,11 @@ object ConfigRepository {
         }
     }
 
-    fun submitTextOverride(targetMessageId: Long, title: String, onDone: (Boolean, String?) -> Unit) {
+    fun submitTextOverride(targetMessageId: Long, title: String, clearThumb: Boolean, onDone: (Boolean, String?) -> Unit) {
         val json = JSONObject()
         json.put("id", targetMessageId)
         json.put("title", title)
+        if (clearThumb) json.put("clearThumb", true)
 
         val formatted = TdApi.FormattedText()
         formatted.text = json.toString()
