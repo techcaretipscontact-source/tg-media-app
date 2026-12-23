@@ -16,49 +16,31 @@ object ConfigRepository {
     val status: StateFlow<String> = _status.asStateFlow()
 
     private const val NOT_SET_MESSAGE =
-        "Config channel ID is missing or not a number. Set TG_CONFIG_CHANNEL_ID to the numeric ID (like -1001234567890) and rebuild."
+        "Config channel username is missing. Set the TG_CONFIG_CHANNEL_USERNAME secret and rebuild."
     private const val NOT_FOUND_MESSAGE =
-        "Config channel not found. Check the numeric ID (it starts with -100) and that this account is a member of the channel."
+        "Could not open the config channel. Check the username and your connection."
 
-    private fun configChatId(): Long = BuildConfig.TG_CONFIG_CHANNEL_ID
-
-    // TDLib only knows a chat after it has been loaded in this session.
-    // Try GetChat first; if it fails, load the chat list and try again.
-    private fun ensureChat(chatId: Long, onResult: (String?) -> Unit) {
-        TelegramAuth.request(TdApi.GetChat(chatId)) { first ->
-            if (first is TdApi.Chat) {
-                onResult(null)
-            } else {
-                TelegramAuth.request(TdApi.LoadChats(TdApi.ChatListMain(), 200)) { _ ->
-                    TelegramAuth.request(TdApi.GetChats(TdApi.ChatListMain(), 200)) { _ ->
-                        TelegramAuth.request(TdApi.GetChat(chatId)) { second ->
-                            if (second is TdApi.Chat) {
-                                onResult(null)
-                            } else {
-                                onResult(NOT_FOUND_MESSAGE)
-                            }
-                        }
-                    }
-                }
-            }
+    // Same address as the standard app and SeriesRepository: the public username.
+    private fun resolveChat(onResult: (Long, String?) -> Unit) {
+        val username = BuildConfig.TG_CONFIG_CHANNEL_USERNAME.trim().removePrefix("@")
+        if (username.isEmpty()) {
+            onResult(0L, NOT_SET_MESSAGE)
+            return
+        }
+        TelegramAuth.request(TdApi.SearchPublicChat(username)) { r ->
+            if (r is TdApi.Chat) onResult(r.id, null) else onResult(0L, NOT_FOUND_MESSAGE)
         }
     }
 
     fun refresh(onDone: (Boolean) -> Unit = {}) {
-        val chatId = configChatId()
-        if (chatId == 0L) {
-            _status.value = NOT_SET_MESSAGE
-            onDone(false)
-            return
-        }
         _status.value = "Loading overrides..."
-        ensureChat(chatId) { problem ->
+        resolveChat { chatId, problem ->
             if (problem != null) {
                 _status.value = problem
                 onDone(false)
-                return@ensureChat
+                return@resolveChat
             }
-            collectPage(chatId, 0L, linkedMapOf(), 0, onDone)
+            collectPage(chatId, 0L, linkedMapOf(), onDone)
         }
     }
 
@@ -67,12 +49,7 @@ object ConfigRepository {
         _status.value = "Loaded " + acc.size + " override(s)."
     }
 
-    private fun collectPage(chatId: Long, fromMessageId: Long, acc: LinkedHashMap<Long, MediaOverride>, pageCount: Int, onDone: (Boolean) -> Unit) {
-        if (pageCount >= 20) {
-            finish(acc)
-            onDone(true)
-            return
-        }
+    private fun collectPage(chatId: Long, fromMessageId: Long, acc: LinkedHashMap<Long, MediaOverride>, onDone: (Boolean) -> Unit) {
         val query = TdApi.GetChatHistory()
         query.chatId = chatId
         query.fromMessageId = fromMessageId
@@ -110,7 +87,7 @@ object ConfigRepository {
                 finish(acc)
                 onDone(true)
             } else {
-                collectPage(chatId, last.id, acc, pageCount + 1, onDone)
+                collectPage(chatId, last.id, acc, onDone)
             }
         }
     }
@@ -142,15 +119,10 @@ object ConfigRepository {
     }
 
     internal fun sendToConfig(content: TdApi.InputMessageContent, onDone: (Boolean, String?) -> Unit) {
-        val chatId = configChatId()
-        if (chatId == 0L) {
-            onDone(false, NOT_SET_MESSAGE)
-            return
-        }
-        ensureChat(chatId) { problem ->
+        resolveChat { chatId, problem ->
             if (problem != null) {
                 onDone(false, problem)
-                return@ensureChat
+                return@resolveChat
             }
             val send = TdApi.SendMessage()
             send.chatId = chatId
