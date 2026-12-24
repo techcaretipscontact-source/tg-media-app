@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.watch
 
+import com.tgmedia.app.ui.components.glassGloss
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -110,7 +111,7 @@ fun DownloadSheet(
     ModalBottomSheet(
         onDismissRequest = { dismissSheet() },
         sheetState = sheetState,
-        containerColor = look.bg
+        containerColor = if (look.solid) look.bg else look.bg.copy(alpha = 0.93f)
     ) {
         val loaded = episodes
         if (loaded == null) {
@@ -207,6 +208,7 @@ fun DownloadSheet(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .background(if (canDownload) look.accent else look.text.copy(alpha = 0.12f))
+                        .glassGloss(999.dp)
                         .clickable(enabled = canDownload) {
                             val batch = mutableSetOf<Long>()
                             for (row in selectedRows) {
