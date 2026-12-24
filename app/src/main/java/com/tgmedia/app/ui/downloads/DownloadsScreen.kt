@@ -1,5 +1,7 @@
 package com.tgmedia.app.ui.downloads
 
+import com.tgmedia.app.ui.components.glassGloss
+import com.tgmedia.app.ui.components.glassChip
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -291,7 +293,10 @@ private fun ActionPill(label: String, primary: Boolean, modifier: Modifier, onCl
             .height(40.dp)
             .pressable(onClick = onClick)
             .clip(CircleShape)
-            .background(if (primary) look.accent else look.text.copy(alpha = 0.12f)),
+            .then(
+                if (primary) Modifier.background(look.accent).glassGloss(999.dp)
+                else Modifier.glassChip(999.dp, look.text.copy(alpha = 0.12f))
+            ),
         contentAlignment = Alignment.Center
     ) {
         Text(
