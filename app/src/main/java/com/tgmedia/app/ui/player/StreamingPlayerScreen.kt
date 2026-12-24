@@ -1,5 +1,8 @@
 package com.tgmedia.app.ui.player
 
+import com.tgmedia.app.ui.components.glassSurface
+import com.tgmedia.app.ui.components.glassGloss
+import com.tgmedia.app.ui.components.glassChip
 import android.content.res.Configuration
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -434,9 +437,13 @@ fun StreamingPlayerScreen(
                 }
             }
             .graphicsLayer { translationY = dragY.value }
+            // Glass rim on the mini player.
+            .then(
+                if (minimized && !look.solid) Modifier.glassSurface(14.dp, elevated = true) else Modifier
+            )
             .background(
                 when {
-                    minimized -> look.solidCard
+                    minimized -> if (look.solid) look.solidCard else look.solidCard.copy(alpha = 0.90f)
                     showGroupUi || offline -> look.bg
                     else -> Color.Black
                 }
@@ -936,7 +943,10 @@ private fun EpisodeChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) look.accent else look.text.copy(alpha = 0.08f))
+            .then(
+                if (selected) Modifier.background(look.accent).glassGloss(999.dp)
+                else Modifier.glassChip(999.dp, look.text.copy(alpha = 0.08f))
+            )
             .plainClickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
