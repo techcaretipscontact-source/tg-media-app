@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.watch
 
+import com.tgmedia.app.ui.components.glassGloss
 import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.background
@@ -185,6 +186,7 @@ private fun DownloadButton(onClick: () -> Unit) {
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .background(look.accent)
+            .glassGloss(999.dp)
             .pressable { onClick() }
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
