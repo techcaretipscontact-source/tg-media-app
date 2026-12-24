@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.home
 
+import com.tgmedia.app.ui.components.glassGloss
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -314,7 +315,8 @@ private fun FeaturedCard(
                 .size(44.dp)
                 .pressable(onClick = onPlay)
                 .clip(CircleShape)
-                .background(look.accent),
+                .background(look.accent)
+                .glassGloss(22.dp),
             contentAlignment = Alignment.Center
         ) {
             Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = look.onAccent)
