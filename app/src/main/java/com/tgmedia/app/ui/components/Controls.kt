@@ -102,7 +102,7 @@ fun ScreenTopBar(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modi
                 contentAlignment = Alignment.Center
             ) {
                 Box(
-                    modifier = Modifier.size(38.dp).clip(CircleShape).background(look.text.copy(alpha = 0.12f)),
+                    modifier = Modifier.size(38.dp).clip(CircleShape).glassChip(19.dp, look.text.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = look.text)
@@ -169,7 +169,8 @@ fun SegmentedControl(
                     .height(40.dp)
                     .plainClickable(enabled = enabled) { onSelect(index) }
                     .clip(inner)
-                    .background(if (selected) look.accent else Color.Transparent),
+                    .background(if (selected) look.accent else Color.Transparent)
+                    .then(if (selected) Modifier.glassGloss(look.radius - 6.dp) else Modifier),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
