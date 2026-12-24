@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.watch
 
+import com.tgmedia.app.ui.components.glassGloss
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -105,7 +106,8 @@ fun DownloadingPanel(onOpenDownloads: () -> Unit, modifier: Modifier = Modifier)
                 .padding(16.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .background(look.solidCard)
+                .background(if (look.solid) look.solidCard else look.solidCard.copy(alpha = 0.90f))
+                .glassGloss(20.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
