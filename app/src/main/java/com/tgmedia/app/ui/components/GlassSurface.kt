@@ -35,7 +35,7 @@ fun Modifier.glassSurface(cornerRadius: Dp, elevated: Boolean = true): Modifier 
 fun Modifier.glassSurfaceGlow(cornerRadius: Dp, elevated: Boolean = true, glowKey: Any?): Modifier {
     val look = LocalAppLook.current
     return this.drawBehind {
-        val radiusPx = cornerRadius.toPx()
+        val radiusPx = cornerRadius.toPx().coerceAtMost(size.minDimension / 2f)
         if (elevated) {
             // Glass in the Light theme needs only a faint shadow, or it looks grey and heavy.
             val shadowColor = Color.Black.copy(
@@ -205,6 +205,44 @@ private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float, glowKey: Any?) {
             ),
             2.dp.toPx(),
             radiusPx
+        )
+    }
+}
+
+/** Small chips and pills: glass in Glass mode, the given flat colour in Solid mode. */
+@Composable
+fun Modifier.glassChip(cornerRadius: Dp, solidColor: Color): Modifier {
+    val look = LocalAppLook.current
+    return if (look.solid) {
+        this.drawBehind {
+            val r = cornerRadius.toPx().coerceAtMost(size.minDimension / 2f)
+            drawRoundRect(color = solidColor, cornerRadius = CornerRadius(r, r))
+        }
+    } else {
+        this.glassSurface(cornerRadius, elevated = false)
+    }
+}
+
+/** A glossy top light and thin rim over an accent-coloured button. Nothing in Solid mode. */
+@Composable
+fun Modifier.glassGloss(cornerRadius: Dp): Modifier {
+    val look = LocalAppLook.current
+    if (look.solid) return this
+    return this.drawBehind {
+        val r = cornerRadius.toPx().coerceAtMost(size.minDimension / 2f)
+        val corner = CornerRadius(r, r)
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                listOf(Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0f)),
+                startY = 0f,
+                endY = size.height * 0.55f
+            ),
+            cornerRadius = corner
+        )
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.35f),
+            cornerRadius = corner,
+            style = Stroke(width = 1.dp.toPx())
         )
     }
 }
