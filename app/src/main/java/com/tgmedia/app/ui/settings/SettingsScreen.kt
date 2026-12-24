@@ -1,5 +1,8 @@
 package com.tgmedia.app.ui.settings
 
+import androidx.compose.foundation.layout.Box
+import com.tgmedia.app.ui.theme.LocalAppLook
+import com.tgmedia.app.ui.components.glassSurface
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -14,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -71,7 +73,7 @@ fun SettingsScreen(
         Text("Settings", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(24.dp))
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth().glassSurface(LocalAppLook.current.radius)) {
             Column(Modifier.padding(16.dp)) {
                 Text("Your Telegram User ID", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
@@ -93,7 +95,7 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth().glassSurface(LocalAppLook.current.radius)) {
             Column(Modifier.padding(16.dp)) {
                 Text("Config Channel Finder", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
