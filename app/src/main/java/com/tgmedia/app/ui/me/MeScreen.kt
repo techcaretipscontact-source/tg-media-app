@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.me
 
+import com.tgmedia.app.ui.components.glassChip
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
@@ -145,7 +146,7 @@ fun MeScreen(
                         .height(40.dp)
                         .plainClickable { TelegramAuth.logout() }
                         .clip(CircleShape)
-                        .background(look.text.copy(alpha = 0.12f))
+                        .glassChip(999.dp, look.text.copy(alpha = 0.12f))
                         .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
