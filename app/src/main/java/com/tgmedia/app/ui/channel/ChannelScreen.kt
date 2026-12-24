@@ -1,5 +1,7 @@
 package com.tgmedia.app.ui.channel
 
+import com.tgmedia.app.ui.theme.LocalAppLook
+import com.tgmedia.app.ui.components.glassSurface
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -271,7 +272,7 @@ private fun MediaRow(
             base = base.pressableCard { onPlayVideo(item.videoFileId) }
         }
     }
-    Card(modifier = base) {
+    Box(modifier = base.glassSurface(LocalAppLook.current.radius)) {
         Row(modifier = Modifier.padding(12.dp)) {
             if (selecting && isPlayableVideo) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
