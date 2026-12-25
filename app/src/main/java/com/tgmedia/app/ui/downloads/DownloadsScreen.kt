@@ -1,5 +1,9 @@
 package com.tgmedia.app.ui.downloads
 
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material.icons.filled.Close
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.Delete
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.rememberUpdatedState
@@ -78,6 +82,15 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
     var confirmCancelAll by remember { mutableStateOf(false) }
     var confirmDeleteDone by remember { mutableStateOf(false) }
     var deleteMenuOpen by remember { mutableStateOf(false) }
+    // Multiple select: which group cards are ticked.
+    var selecting by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf(setOf<String>()) }
+    // The groups waiting for a delete confirmation.
+    var confirmGroups by remember { mutableStateOf<Set<String>?>(null) }
+    BackHandler(enabled = selecting) {
+        selecting = false
+        picked = emptySet()
+    }
     // Phase 3: Cancel on an active download now asks first; this holds which one, if any.
     var confirmCancelFor by remember { mutableStateOf<Int?>(null) }
 
@@ -201,17 +214,41 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
             }
 
             item(key = "doneTitle") {
+                val chosen = groups.filter { it.key in picked }.map { it.key }.toSet()
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box(modifier = Modifier.weight(1f)) { Heading("Downloaded") }
-                    if (done.isNotEmpty()) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        Heading(if (selecting) chosen.size.toString() + " selected" else "Downloaded")
+                    }
+                    if (selecting) {
+                        TextButton(enabled = chosen.isNotEmpty(), onClick = { confirmGroups = chosen }) {
+                            Text("Delete")
+                        }
+                        Box(
+                            modifier = Modifier.size(48.dp).pressable {
+                                selecting = false
+                                picked = emptySet()
+                            },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Stop selecting", tint = look.text)
+                        }
+                    } else if (done.isNotEmpty()) {
                         Box {
                             Box(
                                 modifier = Modifier.size(48.dp).pressable { deleteMenuOpen = true },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = look.text)
+                                Icon(Icons.Filled.MoreVert, contentDescription = "Downloaded menu", tint = look.text)
                             }
                             DropdownMenu(expanded = deleteMenuOpen, onDismissRequest = { deleteMenuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Multiple select") },
+                                    onClick = {
+                                        deleteMenuOpen = false
+                                        picked = emptySet()
+                                        selecting = true
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Delete all downloads") },
                                     onClick = {
@@ -234,8 +271,48 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
                     )
                 }
             }
-            items(groups, key = { "d_" + it.key }) { g -> DoneCard(g) { onOpenGroup(g.key) } }
+            items(groups, key = { "d_" + it.key }) { g ->
+                DoneCard(
+                    group = g,
+                    selecting = selecting,
+                    selected = g.key in picked,
+                    onDelete = { confirmGroups = setOf(g.key) }
+                ) {
+                    if (selecting) {
+                        picked = if (g.key in picked) picked - g.key else picked + g.key
+                    } else {
+                        onOpenGroup(g.key)
+                    }
+                }
+            }
         }
+    }
+
+    val asked = confirmGroups
+    if (asked != null) {
+        val targets = groups.filter { it.key in asked }
+        val episodes = targets.sumOf { it.items.size }
+        AlertDialog(
+            onDismissRequest = { confirmGroups = null },
+            title = {
+                Text(
+                    if (targets.size == 1) "Delete " + targets[0].title + "?"
+                    else "Delete " + targets.size + " groups?"
+                )
+            },
+            text = { Text(episodes.toString() + " downloaded video(s) will be removed from this phone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    DownloadManager.removeMessages(targets.flatMap { g -> g.items.map { it.messageId } }.toSet())
+                    confirmGroups = null
+                    selecting = false
+                    picked = emptySet()
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmGroups = null }) { Text("Cancel") }
+            }
+        )
     }
 
     if (confirmCancelAll) {
@@ -463,7 +540,13 @@ private fun ActiveCard(entry: DownloadEntry, onRequestCancel: () -> Unit) {
 }
 
 @Composable
-private fun DoneCard(group: DoneGroup, onClick: () -> Unit) {
+private fun DoneCard(
+    group: DoneGroup,
+    selecting: Boolean,
+    selected: Boolean,
+    onDelete: () -> Unit,
+    onClick: () -> Unit
+) {
     val look = LocalAppLook.current
     val first = group.items.firstOrNull()
     Row(
@@ -492,13 +575,23 @@ private fun DoneCard(group: DoneGroup, onClick: () -> Unit) {
             )
         }
         Spacer(Modifier.width(8.dp))
-        Box(
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(look.accent.copy(alpha = 0.18f))
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-        ) {
-            Text("Downloaded", color = look.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        if (selecting) {
+            Checkbox(
+                checked = selected,
+                onCheckedChange = { onClick() },
+                colors = CheckboxDefaults.colors(checkedColor = look.accent, checkmarkColor = look.onAccent)
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .pressable(onClick = onDelete)
+                    .clip(CircleShape)
+                    .background(look.text.copy(alpha = 0.10f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = look.text, modifier = Modifier.size(20.dp))
+            }
         }
     }
 }
