@@ -89,17 +89,6 @@ fun DownloadingPanel(onOpenDownloads: () -> Unit, modifier: Modifier = Modifier)
     val liveSize = pending.sumOf { it.sizeBytes }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Tapping anywhere outside the panel card dismisses it - this never cancels anything,
-        // the downloads keep running via DownloadManager/the foreground service regardless.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { DownloadBatchHolder.dismiss() }
-        )
-
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
