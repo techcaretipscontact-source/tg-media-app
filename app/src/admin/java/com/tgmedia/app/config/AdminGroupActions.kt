@@ -81,6 +81,14 @@ fun AdminGroupBar() {
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.weight(1f)
             )
+            val context = LocalContext.current
+            val linked = selected.size == 1 && com.tgmedia.app.series.QualityStore.sets.containsKey(selected[0])
+            TextButton(
+                onClick = { QualityAdmin.link(context, selected) },
+                enabled = selected.size > 1 || linked
+            ) {
+                Text(if (linked) "Unlink" else "Quality")
+            }
             Button(onClick = { dialog = true }, enabled = selected.isNotEmpty()) {
                 Text("Create group")
             }
@@ -340,7 +348,7 @@ object SeriesAdmin {
         }
     }
 
-    private fun sendText(text: String, onDone: (Boolean, String?) -> Unit) {
+    internal fun sendText(text: String, onDone: (Boolean, String?) -> Unit) {
         val formatted = TdApi.FormattedText()
         formatted.text = text
         formatted.entities = arrayOf()
@@ -372,5 +380,53 @@ object SeriesAdmin {
         inputMessagePhoto.caption = formatted
 
         ConfigRepository.sendToConfig(inputMessagePhoto, onDone)
+    }
+}
+
+/** Links posts of one video as its qualities. The first selected post is the main video. */
+object QualityAdmin {
+    fun link(context: android.content.Context, ids: List<Long>) {
+        fun toast(text: String) {
+            MainScope().launch {
+                android.widget.Toast.makeText(context.applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        val main = ids.first()
+        if (ids.size == 1) {
+            save(main, emptyList(), ::toast)
+            return
+        }
+        val chatId = com.tgmedia.app.telegram.ChannelRepository.currentChatId()
+        com.tgmedia.app.telegram.TelegramAuth.request(TdApi.GetMessages(chatId, ids.toLongArray())) { r ->
+            val found = (r as? TdApi.Messages)?.messages?.mapNotNull { m ->
+                val video = (m?.content as? TdApi.MessageVideo)?.video ?: return@mapNotNull null
+                // The shorter side names the quality, so portrait videos work too.
+                com.tgmedia.app.series.QualityVariant(m.id, minOf(video.width, video.height).toString() + "p")
+            } ?: emptyList()
+            when {
+                found.size != ids.size -> toast("Select videos only, then try again.")
+                found.map { it.label }.toSet().size != found.size ->
+                    toast("Two videos have the same resolution: " + found.joinToString { it.label })
+                else -> save(main, found, ::toast)
+            }
+        }
+    }
+
+    private fun save(main: Long, list: List<com.tgmedia.app.series.QualityVariant>, toast: (String) -> Unit) {
+        val arr = JSONArray()
+        list.forEach { arr.put(JSONObject().put("id", it.messageId).put("q", it.label)) }
+        val json = JSONObject().put("type", "quality").put("id", main).put("v", arr)
+        SeriesAdmin.sendText(json.toString()) { ok, err ->
+            MainScope().launch {
+                if (ok) {
+                    com.tgmedia.app.series.QualityStore.put(main, list)
+                    GroupSelection.cancel()
+                    SeriesAdmin.refreshLater()
+                    toast(if (list.isEmpty()) "Unlinked" else "Saved: " + list.joinToString { it.label })
+                } else {
+                    toast(err ?: "Failed to save.")
+                }
+            }
+        }
     }
 }
