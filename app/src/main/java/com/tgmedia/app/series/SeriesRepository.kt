@@ -104,6 +104,7 @@ object SeriesRepository {
         var featured: List<String>? = null
         var latest: List<Long>? = null
         val badges = HashMap<Long, EpisodeBadge?>()
+        val qualities = HashMap<Long, List<QualityVariant>>()
     }
 
     fun refresh(onDone: (Boolean) -> Unit = {}) {
@@ -166,6 +167,7 @@ object SeriesRepository {
             }
         }
         _badges.value = map
+        QualityStore.replaceAll(c.qualities)
     }
 
     private fun collectPage(chatId: Long, fromMessageId: Long, c: Collected, onDone: (Boolean) -> Unit) {
@@ -249,6 +251,18 @@ object SeriesRepository {
                         val s = if (obj.has("s") && !obj.isNull("s")) obj.getInt("s") else null
                         val e = if (obj.has("e") && !obj.isNull("e")) obj.getInt("e") else null
                         c.badges[id] = EpisodeBadge(s, e)
+                    }
+                }
+                return
+            }
+
+            if (type == "quality" && content is TdApi.MessageText) {
+                val id = obj.optLong("id", 0L)
+                if (id != 0L && !c.qualities.containsKey(id)) {
+                    val arr = obj.getJSONArray("v")
+                    c.qualities[id] = (0 until arr.length()).map {
+                        val v = arr.getJSONObject(it)
+                        QualityVariant(v.getLong("id"), v.getString("q"))
                     }
                 }
                 return
