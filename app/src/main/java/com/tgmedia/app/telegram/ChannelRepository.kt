@@ -76,7 +76,7 @@ object ChannelRepository {
     fun videoItems(): List<MediaItem> {
         val s = _state.value
         return if (s is ChannelState.Ready) {
-            s.items.filter { it.isVideo && it.videoFileId != 0 }
+            s.items.filter { it.isVideo && it.videoFileId != 0 && !com.tgmedia.app.series.QualityStore.isCopy(it.messageId) }
         } else emptyList()
     }
 
