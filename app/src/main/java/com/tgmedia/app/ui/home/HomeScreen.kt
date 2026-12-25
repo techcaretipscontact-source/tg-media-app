@@ -1,14 +1,10 @@
 package com.tgmedia.app.ui.home
 
+import com.tgmedia.app.network.NetworkStatus
 import android.widget.Toast
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.size
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,64 +77,62 @@ fun HomeScreen(
     onEditLatest: () -> Unit = {}
 ) {
     val look = LocalAppLook.current
-    val state by ChannelRepository.state.collectAsState()
-    val series by SeriesRepository.series.collectAsState()
-    val home by SeriesRepository.home.collectAsState()
-    val badges by SeriesRepository.badges.collectAsState()
+    val liveState by ChannelRepository.state.collectAsState()
+    val liveSeries by SeriesRepository.series.collectAsState()
+    val liveHome by SeriesRepository.home.collectAsState()
+    val liveBadges by SeriesRepository.badges.collectAsState()
+    val liveLatest by HomeLoader.latest.collectAsState()
+    val percent by HomeLoader.percent.collectAsState()
+    val frozen by HomeLoader.frozen.collectAsState()
+    val loaded by HomeLoader.loaded.collectAsState()
+    val online by NetworkStatus.online.collectAsState()
+    val overrides by ConfigRepository.overrides.collectAsState()
     val isAdmin by AdminChecker.isAdmin.collectAsState()
     var category by remember { mutableStateOf(0) }
     var activeIndex by remember { mutableStateOf(0) }
-    var configuredLatest by remember { mutableStateOf<List<MediaItem>?>(null) }
+    val context = LocalContext.current
+    val cached = remember(online, percent == null) { HomeCache.load(context) }
 
-    LaunchedEffect(Unit) {
-        val current = ChannelRepository.state.value
-        if (current !is ChannelState.Ready) {
-            ChannelRepository.connect()
-        } else if (current.query.isNotEmpty()) {
-            ChannelRepository.search("")
-        }
-        ConfigRepository.refresh()
-        SeriesRepository.refresh()
-    }
-
+    // While a new load runs, the old Home stays exactly as it was.
+    val state = frozen?.state ?: liveState
+    val series = frozen?.series ?: liveSeries
+    val home = frozen?.home ?: liveHome
+    val badges = frozen?.badges ?: liveBadges
+    val configuredLatest = if (frozen != null) frozen?.latest else liveLatest
     val ready = state as? ChannelState.Ready
 
-    var refreshing by remember { mutableStateOf(false) }
-    var refreshTick by remember { mutableStateOf(0) }
-    val refreshScope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val refresh: () -> Unit = {
-        if (!refreshing) {
-            refreshing = true
-            refreshScope.launch {
-                val channel = CompletableDeferred<Boolean>()
-                val config = CompletableDeferred<Boolean>()
-                val groups = CompletableDeferred<Boolean>()
-                if (ChannelRepository.state.value is ChannelState.Ready) {
-                    ChannelRepository.refresh { channel.complete(it) }
-                } else {
-                    ChannelRepository.connect()
-                }
-                ConfigRepository.refresh { config.complete(it) }
-                SeriesRepository.refresh { groups.complete(it) }
-                val ok = withTimeoutOrNull(20_000L) {
-                    val state = ChannelRepository.state.first { it !is ChannelState.Loading }
-                    if (!channel.isCompleted) channel.complete(state is ChannelState.Ready)
-                    listOf(channel.await(), config.await(), groups.await()).all { it }
-                } ?: false
-                refreshTick++
-                refreshing = false
-                if (!ok) Toast.makeText(context, "Could not refresh. Check your connection.", Toast.LENGTH_SHORT).show()
-            }
+    // Offline, or the first load is still running: titles only.
+    val showCached = !online || (percent != null && frozen == null)
+
+    fun toast(text: String) {
+        Toast.makeText(context.applicationContext, text, Toast.LENGTH_SHORT).show()
+    }
+
+    val load: () -> Unit = {
+        val old = if (loaded) HomeData(liveState, liveSeries, liveHome, liveBadges, liveLatest) else null
+        HomeLoader.load(old) {
+            Toast.makeText(context.applicationContext, "Could not refresh. Check your connection.", Toast.LENGTH_SHORT).show()
         }
     }
-    LaunchedEffect(home.latest, ready != null, refreshTick) {
-        val ids = home.latest
-        if (ids == null) {
-            configuredLatest = null
-        } else if (ready != null) {
-            ChannelRepository.fetchByIds(ids) { list -> configuredLatest = list }
+
+    LaunchedEffect(online) {
+        if (!online || HomeLoader.percent.value != null) return@LaunchedEffect
+        if (!HomeLoader.loaded.value) {
+            load()
+        } else {
+            val current = ChannelRepository.state.value
+            if (current !is ChannelState.Ready) {
+                ChannelRepository.connect()
+            } else if (current.query.isNotEmpty()) {
+                ChannelRepository.search("")
+            }
+            ConfigRepository.refresh()
+            SeriesRepository.refresh()
         }
+    }
+
+    LaunchedEffect(liveHome.latest, liveState is ChannelState.Ready, percent == null) {
+        if (online && percent == null && liveState is ChannelState.Ready) HomeLoader.fetchLatest()
     }
 
     val byId = remember(series) { series.associateBy { it.id } }
@@ -183,6 +177,29 @@ fun HomeScreen(
     val showMovies = category == 0 || category == 2
     val showFandub = category == 0 || category == 3
 
+    // Remember titles and their places for the next time there is no internet.
+    if (online && loaded && percent == null && ready != null && ready.query.isEmpty()) {
+        fun card(g: SeriesGroup) = CachedCard(g.title, groupSubtitle(g), g.kind)
+        val allLatest = latestItems.mapNotNull { item ->
+            val pair = episodeMap[item.messageId] ?: return@mapNotNull null
+            val name = overrides[item.messageId]?.title?.takeIf { it.isNotBlank() } ?: item.caption
+            CachedCard(
+                pair.first.title,
+                name.ifBlank { "Episode " + (pair.second + 1) },
+                pair.first.kind,
+                badges[item.messageId]?.label() ?: ""
+            )
+        }
+        val snapshot = CachedHome(
+            featuredAll.map { card(it) },
+            allLatest,
+            newSeries.map { card(it) },
+            movies.map { card(it) },
+            fandubs.map { card(it) }
+        )
+        LaunchedEffect(snapshot) { HomeCache.save(context, snapshot) }
+    }
+
     val openGroup: (SeriesGroup) -> Unit = { g ->
         if (g.kind == GroupKind.MOVIE && g.episodeIds.size == 1) {
             onPlayGroup(g, null)
@@ -190,17 +207,16 @@ fun HomeScreen(
             onOpenSeries(g.id)
         }
     }
-    val retry: () -> Unit = {
-        ChannelRepository.connect()
-        ConfigRepository.refresh()
-        SeriesRepository.refresh()
-    }
+    val retry: () -> Unit = load
+    val blocked: () -> Unit = { toast(if (online) "Loading, please wait" else "No Internet Connection") }
 
     // The list is recorded so the top bar glass can bend it.
     val topBackdrop = rememberLiquidBackdrop()
 
     Box(modifier = modifier.fillMaxSize()) {
-        when (val st = state) {
+        if (showCached) {
+            CachedHomeList(cached, blocked, Modifier.liquidBackdropSource(topBackdrop))
+        } else when (val st = state) {
             is ChannelState.Idle, is ChannelState.Loading -> CenterBox {
                 CircularProgressIndicator()
             }
@@ -294,12 +310,27 @@ fun HomeScreen(
         }
 
         HomeTopBar(
-            refreshing = refreshing,
-            onRefresh = refresh,
-            onOpenSearch = onOpenSearch,
+            refreshing = online && percent != null,
+            onRefresh = { if (online) load() else blocked() },
+            onOpenSearch = { if (showCached) blocked() else onOpenSearch() },
             backdrop = topBackdrop,
             modifier = Modifier.align(Alignment.TopCenter)
         )
+
+        // Below Search and Refresh, above All / Series / Movies / FanDub.
+        val p = percent
+        if (online && p != null) {
+            Text(
+                "Loading..." + p + "%",
+                color = Color.White,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 60.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 2.dp)
+            )
+        }
     }
 }
 
