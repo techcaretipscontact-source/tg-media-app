@@ -1,5 +1,8 @@
 package com.tgmedia.app.ui.downloads
 
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.rememberUpdatedState
+import android.os.SystemClock
 import com.tgmedia.app.downloads.groupEntries
 import com.tgmedia.app.downloads.displayName
 import com.tgmedia.app.ui.components.glassGloss
@@ -309,17 +312,49 @@ private fun ActionPill(label: String, primary: Boolean, modifier: Modifier, onCl
     }
 }
 
+/** Bytes per second over the last three seconds, or null until the first second has passed. */
+@Composable
+private fun downloadSpeed(entry: DownloadEntry): Long? {
+    val bytes by rememberUpdatedState(entry.downloadedBytes)
+    var speed by remember(entry.messageId) { mutableStateOf<Long?>(null) }
+    val running = entry.state == DownloadState.Running
+    LaunchedEffect(entry.messageId, running) {
+        speed = null
+        if (!running) return@LaunchedEffect
+        val samples = ArrayDeque<Pair<Long, Long>>()
+        samples.add(SystemClock.elapsedRealtime() to bytes)
+        while (true) {
+            delay(1000)
+            val now = SystemClock.elapsedRealtime()
+            samples.add(now to bytes)
+            if (samples.size > 4) samples.removeFirst()
+            val (time, start) = samples.first()
+            speed = ((bytes - start) * 1000 / (now - time).coerceAtLeast(1L)).coerceAtLeast(0L)
+        }
+    }
+    return speed
+}
+
+private fun speedText(bytesPerSecond: Long): String =
+    if (bytesPerSecond < 1024L * 1024) {
+        (bytesPerSecond / 1024).toString() + " KB/s"
+    } else {
+        String.format("%.1f MB/s", bytesPerSecond / (1024.0 * 1024.0))
+    }
+
 @Composable
 private fun ActiveCard(entry: DownloadEntry, onRequestCancel: () -> Unit) {
     val look = LocalAppLook.current
     val percent = (entry.progress * 100f).toInt()
+    val speed = downloadSpeed(entry)
     val status = when {
         // Phase 2: a stale entry (saved before this update, or whose file no longer matches) can
         // only be removed and saved again - trying to resume it could grab the wrong video.
         entry.needsRedownload -> "Needs re-download"
         entry.state == DownloadState.Failed -> entry.failReason ?: "Failed"
         entry.state == DownloadState.Queued -> "Waiting for a download slot"
-        entry.state == DownloadState.Running -> percent.toString() + "%"
+        entry.state == DownloadState.Running ->
+            percent.toString() + "%" + (speed?.let { " · " + speedText(it) } ?: "")
         entry.state == DownloadState.Paused -> percent.toString() + "% (paused)"
         entry.state == DownloadState.Cancelled -> "Cancelled"
         else -> "Downloaded"
