@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.watch
 
+import androidx.compose.foundation.clickable
 import com.tgmedia.app.ui.components.glassGloss
 import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -161,22 +162,27 @@ fun WatchScreen(
                     DownloadButton(onClick = { showDownloadSheet = true })
                 }
             },
+            panelSlot = if (showDownloadSheet) {
+                { panelModifier ->
+                    DownloadSheet(
+                        series = series,
+                        episodeIds = series.episodeIds,
+                        onDismiss = { showDownloadSheet = false },
+                        onDownloadStarted = { batch -> DownloadBatchHolder.start(batch) },
+                        modifier = panelModifier
+                    )
+                }
+            } else {
+                null
+            },
             minimized = minimized,
             onMinimize = onMinimize,
             onExpand = onExpand,
             onClose = onClose
         )
-        if (!minimized) DownloadingPanel(onOpenDownloads = onOpenDownloads)
+        if (!minimized && !showDownloadSheet) DownloadingPanel(onOpenDownloads = onOpenDownloads)
     }
 
-    if (showDownloadSheet && !minimized) {
-        DownloadSheet(
-            series = series,
-            episodeIds = series.episodeIds,
-            onDismiss = { showDownloadSheet = false },
-            onDownloadStarted = { batch -> DownloadBatchHolder.start(batch) }
-        )
-    }
 }
 
 @Composable
@@ -187,7 +193,7 @@ private fun DownloadButton(onClick: () -> Unit) {
             .clip(RoundedCornerShape(999.dp))
             .background(look.accent)
             .glassGloss(999.dp)
-            .pressable { onClick() }
+            .clickable { onClick() }
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
