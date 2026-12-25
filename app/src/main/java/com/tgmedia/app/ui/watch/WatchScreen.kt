@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.watch
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.clickable
 import com.tgmedia.app.ui.components.glassGloss
 import androidx.compose.runtime.SideEffect
@@ -65,7 +66,11 @@ fun WatchScreen(
     minimized: Boolean = false,
     onMinimize: () -> Unit = {},
     onExpand: () -> Unit = {},
-    onClose: () -> Unit = {}
+    onClose: () -> Unit = {},
+    floating: Boolean = false,
+    onFloat: (Offset) -> Unit = {},
+    onFloatDrag: (Offset) -> Unit = {},
+    onFloatDragEnd: () -> Unit = {}
 ) {
     if (offline) {
         val items = offlineItems
@@ -91,7 +96,11 @@ fun WatchScreen(
             minimized = minimized,
             onMinimize = onMinimize,
             onExpand = onExpand,
-            onClose = onClose
+            onClose = onClose,
+            floating = floating,
+            onFloat = onFloat,
+            onFloatDrag = onFloatDrag,
+            onFloatDragEnd = onFloatDragEnd
         )
         return
     }
@@ -142,7 +151,13 @@ fun WatchScreen(
 
     var showDownloadSheet by remember { mutableStateOf(false) }
 
-    Box(modifier = if (minimized) modifier.fillMaxWidth() else modifier.fillMaxSize()) {
+    Box(
+        modifier = when {
+            floating -> modifier
+            minimized -> modifier.fillMaxWidth()
+            else -> modifier.fillMaxSize()
+        }
+    ) {
         StreamingPlayerScreen(
             items = playable,
             startIndex = startIndex,
@@ -178,7 +193,11 @@ fun WatchScreen(
             minimized = minimized,
             onMinimize = onMinimize,
             onExpand = onExpand,
-            onClose = onClose
+            onClose = onClose,
+            floating = floating,
+            onFloat = onFloat,
+            onFloatDrag = onFloatDrag,
+            onFloatDragEnd = onFloatDragEnd
         )
         if (!minimized && !showDownloadSheet) DownloadingPanel(onOpenDownloads = onOpenDownloads)
     }
