@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.downloads
 
+import com.tgmedia.app.downloads.groupEntries
 import com.tgmedia.app.downloads.displayName
 import com.tgmedia.app.ui.components.glassGloss
 import com.tgmedia.app.ui.components.glassChip
@@ -54,7 +55,6 @@ import com.tgmedia.app.downloads.formatBytes
 import com.tgmedia.app.downloads.groupKeyFor
 import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.ui.components.GlassCard
-import com.tgmedia.app.ui.components.PosterImage
 import com.tgmedia.app.ui.components.TouchKind
 import com.tgmedia.app.ui.components.glassPressable
 import com.tgmedia.app.ui.components.pressable
@@ -77,7 +77,7 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
 
     LaunchedEffect(Unit) { DownloadManager.refreshAll() }
 
-    val active = entries.filter { it.state != DownloadState.Done }
+    val active = DownloadManager.sortedForDisplay(entries.filter { it.state != DownloadState.Done })
     val done = entries.filter { it.state == DownloadState.Done }
     val groups = remember(done, series) {
         val order = LinkedHashMap<String, ArrayList<DownloadEntry>>()
@@ -87,7 +87,7 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
             order.getOrPut(key) { ArrayList() }.add(e)
             titles[key] = title
         }
-        order.map { (key, list) -> DoneGroup(key, titles[key] ?: "Group", list) }
+        order.map { (key, list) -> DoneGroup(key, titles[key] ?: "Group", groupEntries(key, list, series)) }
     }
     val used = entries.sumOf { it.downloadedBytes }
     val free = remember { DownloadManager.freeBytes() }
@@ -325,17 +325,12 @@ private fun ActiveCard(entry: DownloadEntry, onRequestCancel: () -> Unit) {
         else -> "Downloaded"
     }
 
+    val waiting = entry.state == DownloadState.Queued && entry.downloadedBytes == 0L
+
     GlassCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                PosterImage(
-                    miniThumbnail = null,
-                    fileId = entry.thumbFileId,
-                    localPath = entry.thumbLocalPath,
-                    modifier = Modifier.size(width = 64.dp, height = 48.dp),
-                    targetPx = 240,
-                    corner = 8.dp
-                )
+                SavedThumb(entry)
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     val badges by SeriesRepository.badges.collectAsState()
@@ -349,7 +344,7 @@ private fun ActiveCard(entry: DownloadEntry, onRequestCancel: () -> Unit) {
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(status, color = look.textSecondary, fontSize = 12.sp)
-                    if (entry.sizeBytes > 0L && entry.state != DownloadState.Cancelled) {
+                    if (!waiting && entry.sizeBytes > 0L && entry.state != DownloadState.Cancelled) {
                         Text(
                             formatBytes(entry.downloadedBytes) + " of " + formatBytes(entry.sizeBytes),
                             color = look.textSecondary,
@@ -357,7 +352,12 @@ private fun ActiveCard(entry: DownloadEntry, onRequestCancel: () -> Unit) {
                         )
                     }
                 }
+                if (waiting) {
+                    Spacer(Modifier.width(8.dp))
+                    ActionPill("Cancel", false, Modifier.width(84.dp), onRequestCancel)
+                }
             }
+            if (waiting) return@Column
             Spacer(Modifier.height(10.dp))
             ProgressBar(fraction = entry.progress, height = 5.dp)
             Spacer(Modifier.height(12.dp))
@@ -397,14 +397,7 @@ private fun DoneCard(group: DoneGroup, onClick: () -> Unit) {
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        PosterImage(
-            miniThumbnail = null,
-            fileId = first?.thumbFileId ?: 0,
-            localPath = first?.thumbLocalPath,
-            modifier = Modifier.size(width = 64.dp, height = 48.dp),
-            targetPx = 240,
-            corner = 8.dp
-        )
+        SavedThumb(first)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
