@@ -1,5 +1,16 @@
 package com.tgmedia.app
 
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import com.tgmedia.app.ui.player.FLOAT_HEIGHT
+import com.tgmedia.app.ui.player.FLOAT_WIDTH
+import kotlin.math.roundToInt
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.key
 import androidx.compose.ui.graphics.graphicsLayer
@@ -192,6 +203,11 @@ class MainActivity : ComponentActivity() {
                     var player by remember { mutableStateOf<Screen?>(null) }
                     var mini by remember { mutableStateOf(false) }
                     var closing by remember { mutableStateOf(false) }
+                    // Floating screen (mini is also true while it is on).
+                    var floating by remember { mutableStateOf(false) }
+                    var floatPos by remember { mutableStateOf(Offset.Zero) }
+                    var areaOrigin by remember { mutableStateOf(Offset.Zero) }
+                    var areaSize by remember { mutableStateOf(IntSize.Zero) }
 
                     LaunchedEffect(auth) {
                         if (auth !is AuthState.Ready) {
@@ -202,6 +218,7 @@ class MainActivity : ComponentActivity() {
                             }
                             player = null
                             mini = false
+                            floating = false
                         } else {
                             AdminChecker.check()
                             ConfigRepository.refresh()
@@ -226,6 +243,7 @@ class MainActivity : ComponentActivity() {
                         val closePlayer: () -> Unit = {
                             player = null
                             mini = false
+                            floating = false
                             closing = false
                         }
                         val openPlayer: (Screen) -> Unit = { target ->
@@ -237,6 +255,7 @@ class MainActivity : ComponentActivity() {
                                 target.startMessageId == null
                             if (!same) player = target
                             mini = false
+                            floating = false
                             closing = false
                         }
                         val playerBack: () -> Unit = {
@@ -249,7 +268,42 @@ class MainActivity : ComponentActivity() {
                             if (previous != null && previous.isPlayer()) player = previous else closing = true
                         }
                         val fullPlayer = player != null && !mini
-                        val miniSpace = if (mini) MINI_HEIGHT + 8.dp else 0.dp
+                        val miniSpace = if (mini && !floating) MINI_HEIGHT + 8.dp else 0.dp
+
+                        // The floating screen moves between the top buttons and the tab bar.
+                        val density = LocalDensity.current
+                        val floatW = with(density) { FLOAT_WIDTH.toPx() }
+                        val floatH = with(density) { FLOAT_HEIGHT.toPx() }
+                        val edge = with(density) { 4.dp.toPx() }
+                        val topLimit = with(density) { 64.dp.toPx() }
+                        val tabHeight = with(density) { 64.dp.toPx() }
+                        fun inside(p: Offset, lowest: Float): Offset = Offset(
+                            p.x.coerceIn(edge, (areaSize.width - floatW - edge).coerceAtLeast(edge)),
+                            p.y.coerceIn(topLimit, lowest.coerceAtLeast(topLimit))
+                        )
+                        val restLowest = areaSize.height - tabHeight - floatH
+                        // Opens where the finger is.
+                        val float: (Offset) -> Unit = { finger ->
+                            floatPos = inside(finger - areaOrigin - Offset(floatW / 2f, floatH / 2f), restLowest)
+                            mini = true
+                            floating = true
+                        }
+                        val floatDrag: (Offset) -> Unit = { amount ->
+                            // While dragging it may go down over the tab bar.
+                            floatPos = inside(floatPos + amount, areaSize.height - floatH / 3f)
+                        }
+                        val floatDragEnd: () -> Unit = {
+                            // Its middle is on the tab bar or below: close the video completely.
+                            if (floatPos.y + floatH / 2f > areaSize.height - tabHeight) {
+                                closePlayer()
+                            } else {
+                                floatPos = inside(floatPos, restLowest)
+                            }
+                        }
+                        // After a rotation it must still be on the screen.
+                        LaunchedEffect(areaSize) {
+                            if (floating) floatPos = inside(floatPos, restLowest)
+                        }
                         val saveOffline: (Int, Long, String) -> Unit = { fileId, sizeBytes, title ->
                             val result = DownloadManager.enqueue(fileId, sizeBytes, title)
                             val message = when (result) {
@@ -267,7 +321,12 @@ class MainActivity : ComponentActivity() {
                         val liquidActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             !look.solid && look.settings.liquid && !look.settings.lite
 
-                        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().padding(padding).onGloballyPositioned {
+                                areaOrigin = it.positionInWindow()
+                                areaSize = it.size
+                            }
+                        ) {
                             AnimatedContent(
                                 targetState = screen,
                                 modifier = Modifier.fillMaxSize().liquidBackdropSource(backdrop).ambientGlow(look),
@@ -276,7 +335,7 @@ class MainActivity : ComponentActivity() {
                             ) { s ->
                                 val bottom = Modifier.padding(
                                     bottom = s.bottomSpace() + miniSpace +
-                                        (if (mini && s is Screen.Search) 8.dp else 0.dp)
+                                        (if (mini && !floating && s is Screen.Search) 8.dp else 0.dp)
                                 )
                                 when (s) {
                                     is Screen.Home -> HomeScreen(
@@ -376,7 +435,11 @@ class MainActivity : ComponentActivity() {
                                             miniRise.animateTo(0f, tween(300, easing = PLAYER_EASE))
                                         }
                                     }
-                                    val place = if (mini) {
+                                    val place = if (floating) {
+                                        Modifier
+                                            .align(AbsoluteAlignment.TopLeft)
+                                            .absoluteOffset { IntOffset(floatPos.x.roundToInt(), floatPos.y.roundToInt()) }
+                                    } else if (mini) {
                                         Modifier
                                             .align(Alignment.BottomCenter)
                                             .padding(start = 8.dp, end = 8.dp, bottom = if (barShown) 64.dp else 8.dp)
@@ -404,8 +467,12 @@ class MainActivity : ComponentActivity() {
                                                 },
                                                 minimized = mini,
                                                 onMinimize = { mini = true },
-                                                onExpand = { mini = false },
-                                                onClose = closePlayer
+                                                onExpand = { mini = false; floating = false },
+                                                onClose = closePlayer,
+                                                floating = floating,
+                                                onFloat = float,
+                                                onFloatDrag = floatDrag,
+                                                onFloatDragEnd = floatDragEnd
                                             )
                                             is Screen.Stream -> {
                                                 // Snapshot: searching or refreshing must not change what is playing.
@@ -417,8 +484,12 @@ class MainActivity : ComponentActivity() {
                                                     onBack = playerBack,
                                                     minimized = mini,
                                                     onMinimize = { mini = true },
-                                                    onExpand = { mini = false },
-                                                    onClose = closePlayer
+                                                    onExpand = { mini = false; floating = false },
+                                                    onClose = closePlayer,
+                                                    floating = floating,
+                                                    onFloat = float,
+                                                    onFloatDrag = floatDrag,
+                                                    onFloatDragEnd = floatDragEnd
                                                 )
                                             }
                                             is Screen.SaveOffline -> PlayerScreen(
