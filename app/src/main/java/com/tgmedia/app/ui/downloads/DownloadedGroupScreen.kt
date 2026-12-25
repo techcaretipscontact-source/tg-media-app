@@ -1,5 +1,7 @@
 package com.tgmedia.app.ui.downloads
 
+import com.tgmedia.app.config.ConfigRepository
+import com.tgmedia.app.downloads.displayName
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,6 +65,9 @@ fun DownloadedGroupScreen(
     val look = LocalAppLook.current
     val entries by DownloadManager.entries.collectAsState()
     val series by SeriesRepository.series.collectAsState()
+    val badges by SeriesRepository.badges.collectAsState()
+    val overrides by ConfigRepository.overrides.collectAsState()
+    fun nameOf(e: DownloadEntry) = e.displayName(badges[e.messageId], overrides[e.messageId]?.title)
     val rows = groupEntries(groupKey, entries, series)
     val title = rows.firstOrNull()?.let { groupKeyFor(it, series).second } ?: "Downloads"
     // Phase 3: Delete on a saved episode now asks first; this holds which one, if any.
@@ -85,8 +90,8 @@ fun DownloadedGroupScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             itemsIndexed(rows, key = { _, e -> "r_" + e.messageId }) { index, entry ->
-                EpisodeRow(entry, onDelete = { confirmDeleteFor = entry.fileId }) {
-                    onPlay(rows.map { it.toMediaItem() }, index, title)
+                EpisodeRow(entry, nameOf(entry), onDelete = { confirmDeleteFor = entry.fileId }) {
+                    onPlay(rows.map { it.toMediaItem().copy(caption = nameOf(it)) }, index, title)
                 }
             }
         }
@@ -112,7 +117,7 @@ fun DownloadedGroupScreen(
 }
 
 @Composable
-private fun EpisodeRow(entry: DownloadEntry, onDelete: () -> Unit, onPlay: () -> Unit) {
+private fun EpisodeRow(entry: DownloadEntry, name: String, onDelete: () -> Unit, onPlay: () -> Unit) {
     val look = LocalAppLook.current
     Row(
         modifier = Modifier
@@ -132,7 +137,7 @@ private fun EpisodeRow(entry: DownloadEntry, onDelete: () -> Unit, onPlay: () ->
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                entry.title,
+                name,
                 color = look.text,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
