@@ -53,6 +53,9 @@ import com.tgmedia.app.config.AdminFeaturedEditor
 import com.tgmedia.app.config.AdminLatestEditor
 import com.tgmedia.app.config.ConfigRepository
 import com.tgmedia.app.downloads.DownloadManager
+import com.tgmedia.app.network.NetworkStatus
+import com.tgmedia.app.ui.home.HomeCache
+import com.tgmedia.app.ui.home.HomeLoader
 import com.tgmedia.app.downloads.EnqueueResult
 import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.telegram.AuthState
@@ -168,6 +171,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         ThemeStore.init(applicationContext)
         DownloadManager.init(applicationContext)
+        NetworkStatus.init(applicationContext)
         TelegramAuth.start(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -179,7 +183,10 @@ class MainActivity : ComponentActivity() {
                 val look = LocalAppLook.current
                 Scaffold(modifier = Modifier.fillMaxSize(), containerColor = look.bg) { padding ->
                     val auth by TelegramAuth.state.collectAsState()
-                    var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+                    // Opened without internet: go straight to Downloads.
+                    var screen by remember {
+                        mutableStateOf<Screen>(if (NetworkStatus.online.value) Screen.Home else Screen.Downloads)
+                    }
                     var lastTab by remember { mutableStateOf(MainTab.Home) }
                     // The player lives beside the pages: minimizing only changes its layout.
                     var player by remember { mutableStateOf<Screen?>(null) }
@@ -188,7 +195,11 @@ class MainActivity : ComponentActivity() {
 
                     LaunchedEffect(auth) {
                         if (auth !is AuthState.Ready) {
-                            screen = Screen.Home
+                            screen = if (NetworkStatus.online.value) Screen.Home else Screen.Downloads
+                            if (auth is AuthState.LoggingOut) {
+                                HomeLoader.reset()
+                                HomeCache.clear(applicationContext)
+                            }
                             player = null
                             mini = false
                         } else {
