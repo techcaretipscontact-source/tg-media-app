@@ -117,7 +117,7 @@ fun SearchScreen(
 
         if (q.isNotEmpty()) {
             val groups = series.filter { it.title.contains(q, ignoreCase = true) }
-            val videos = ready?.items?.filter { it.isVideo && it.videoFileId != 0 } ?: emptyList()
+            val videos = ready?.items?.filter { it.isVideo && it.videoFileId != 0 && !com.tgmedia.app.series.QualityStore.isCopy(it.messageId) } ?: emptyList()
             LazyColumn(
                 modifier = Modifier.fillMaxSize().rubberBand(),
                 contentPadding = PaddingValues(bottom = 24.dp),
