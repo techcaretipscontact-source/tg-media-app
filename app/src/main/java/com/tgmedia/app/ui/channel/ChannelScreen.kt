@@ -181,7 +181,11 @@ private fun ReadyList(
 
     // Videos that belong to a group are hidden from the main list (they still show up in search).
     val grouped = remember(series) { series.flatMap { it.episodeIds }.toHashSet() }
-    val visible = if (s.query.isEmpty()) s.items.filter { it.messageId !in grouped } else s.items
+    val picking = com.tgmedia.app.series.GroupSelection.active.collectAsState().value
+    val visible = s.items.filter {
+        !com.tgmedia.app.series.QualityStore.isCopy(it.messageId) &&
+            (picking || s.query.isNotEmpty() || it.messageId !in grouped)
+    }
     val visibleSeries = if (s.query.isEmpty() && !selecting) series else emptyList()
 
     if (visible.isEmpty() && visibleSeries.isEmpty()) {
