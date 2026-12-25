@@ -46,7 +46,6 @@ import com.tgmedia.app.downloads.groupKeyFor
 import com.tgmedia.app.downloads.toMediaItem
 import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.telegram.MediaItem
-import com.tgmedia.app.ui.components.PosterImage
 import com.tgmedia.app.ui.components.ScreenTopBar
 import com.tgmedia.app.ui.components.TouchKind
 import com.tgmedia.app.ui.components.glassPressable
@@ -126,14 +125,7 @@ private fun EpisodeRow(entry: DownloadEntry, name: String, onDelete: () -> Unit,
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        PosterImage(
-            miniThumbnail = null,
-            fileId = entry.thumbFileId,
-            localPath = entry.thumbLocalPath,
-            modifier = Modifier.size(width = 64.dp, height = 48.dp),
-            targetPx = 240,
-            corner = 8.dp
-        )
+        SavedThumb(entry)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
