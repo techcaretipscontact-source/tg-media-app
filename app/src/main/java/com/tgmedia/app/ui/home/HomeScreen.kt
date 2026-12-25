@@ -159,7 +159,7 @@ fun HomeScreen(
     val heroGroup = featured.getOrNull(activeIndex) ?: featured.firstOrNull()
 
     val fallbackItems = if (home.latest == null && ready != null && ready.query.isEmpty()) {
-        ready.items.filter { it.isVideo && episodeMap.containsKey(it.messageId) }.take(12)
+        ready.items.filter { it.isVideo && episodeMap.containsKey(it.messageId) && !com.tgmedia.app.series.QualityStore.isCopy(it.messageId) }.take(12)
     } else {
         emptyList()
     }
