@@ -649,7 +649,7 @@ object DownloadManager {
     }
 
     private fun requestDownload(fileId: Int) {
-        TelegramAuth.request(TdApi.DownloadFile(fileId, 16, 0, 0, false)) { r ->
+        TelegramAuth.request(TdApi.DownloadFile(fileId, 30, 0, 0, false)) { r ->
             if (r is TdApi.File) {
                 TdFileStateRegistry.update(r)
                 onFileUpdate(r)
