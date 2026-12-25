@@ -1,5 +1,8 @@
 package com.tgmedia.app.downloads
 
+import com.tgmedia.app.config.ConfigRepository
+import com.tgmedia.app.telegram.AuthState
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -261,7 +264,6 @@ object DownloadManager {
         scope.launch {
             FileUpdates.updates.collect { f ->
                 onFileUpdate(f)
-                onThumbFileUpdate(f)
             }
         }
         connectivityManager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -395,41 +397,81 @@ object DownloadManager {
 
     private fun activeCount(): Int = _entries.value.count { it.state == DownloadState.Running }
 
+    /** A number for each group: the group that was queued first is finished first. */
+    private fun groupKey(e: DownloadEntry) = "seq_" + (e.groupId ?: ("m" + e.messageId))
+
+    private fun rememberGroup(e: DownloadEntry) {
+        val p = prefs ?: return
+        val key = groupKey(e)
+        val stillWaiting = _entries.value.any {
+            it.messageId != e.messageId && groupKey(it) == key && it.state != DownloadState.Done
+        }
+        if (stillWaiting && p.contains(key)) return
+        val next = p.getLong("seq_last", 0L) + 1
+        p.edit().putLong("seq_last", next).putLong(key, next).apply()
+    }
+
     /**
-     * Phase 3: starts the next Queued entries, in episode order, until MAX_ACTIVE slots are full.
-     * Phase 4: does nothing at all while Wi-Fi only is on and there is no Wi-Fi - the entries
-     * simply stay Queued until [onNetworkMaybeChanged] calls this again once Wi-Fi returns.
+     * The order of the line: an episode that has already started, then the earlier group, then the
+     * lower season and episode number.
      */
-    @Synchronized
-    private fun promoteQueued() {
-        if (!networkAllowed()) return
-        var free = MAX_ACTIVE - activeCount()
-        if (free <= 0) return
-        val queued = _entries.value.filter { it.state == DownloadState.Queued }
-            .sortedBy { if (it.episodeOrder >= 0) it.episodeOrder else Int.MAX_VALUE }
-        for (e in queued) {
-            if (free <= 0) break
-            resolveAndStart(e)
-            free--
+    private fun lineOrder(): Comparator<DownloadEntry> = compareBy(
+        { if (it.downloadedBytes > 0L) 0 else 1 },
+        { prefs?.getLong(groupKey(it), 0L) ?: 0L },
+        { numberFromTitle(it.title)?.first ?: 0 },
+        { numberFromTitle(it.title)?.second ?: (it.episodeOrder + 1) },
+        { it.messageId }
+    )
+
+    /** For the Downloads screen: running on top, then the line, then paused and failed. */
+    fun sortedForDisplay(list: List<DownloadEntry>): List<DownloadEntry> {
+        val line = lineOrder()
+        return list.sortedWith(
+            compareBy<DownloadEntry> {
+                when (it.state) {
+                    DownloadState.Running -> 0
+                    DownloadState.Queued -> 1
+                    else -> 2
+                }
+            }.then(line)
+        )
+    }
+
+    /** Waits a moment, so a whole batch is in the line before the first one is picked. */
+    private fun promoteSoon() {
+        scope.launch {
+            delay(300)
+            promoteQueued()
         }
     }
 
     /**
-     * Phase 3: a download that was Running or Queued (i.e. not paused by the user, and not already
-     * finished, cancelled or failed) when the app last closed resumes by itself, up to MAX_ACTIVE at
-     * once; the rest go back to Queued. Runs exactly once, right after the saved list first loads.
+     * Starts the next Queued entries, in line order, until MAX_ACTIVE slots are full. Does nothing
+     * without the allowed network or before Telegram is logged in.
      */
-    private fun autoResumeOnStartup(list: List<DownloadEntry>) {
-        val resumable = list.filter { it.state == DownloadState.Running || it.state == DownloadState.Queued }
-            .sortedBy { if (it.episodeOrder >= 0) it.episodeOrder else Int.MAX_VALUE }
-        // Phase 4: if Wi-Fi only is on and there is no Wi-Fi right now, nothing resumes - every
-        // entry goes back to Queued and waits for the network callback once Wi-Fi is back.
-        var free = if (networkAllowed()) MAX_ACTIVE else 0
-        for (entry in resumable) {
-            val runNow = free > 0
-            if (runNow) free--
-            resolveAndStart(entry, forceQueued = !runNow)
+    @Synchronized
+    private fun promoteQueued() {
+        if (!networkAllowed()) return
+        if (TelegramAuth.state.value !is AuthState.Ready) return
+        val free = MAX_ACTIVE - activeCount()
+        if (free <= 0) return
+        val next = _entries.value.filter { it.state == DownloadState.Queued }
+            .sortedWith(lineOrder())
+            .take(free)
+        for (e in next) {
+            // The slot is taken at once, so the order does not depend on which answer comes first.
+            val running = e.copy(state = DownloadState.Running)
+            persist(running)
+            resolveAndStart(running)
         }
+    }
+
+    /** Downloads that were running when the app closed go back into the line. */
+    private fun autoResumeOnStartup(list: List<DownloadEntry>) {
+        for (entry in list) {
+            if (entry.state == DownloadState.Running) persist(entry.copy(state = DownloadState.Queued))
+        }
+        promoteSoon()
     }
 
     /**
@@ -469,19 +511,20 @@ object DownloadManager {
      * free and [forceQueued] is not set) or leaves it Queued. Shared by the Start button, the
      * startup auto-resume and the queue's own promotion.
      */
-    private fun resolveAndStart(entry: DownloadEntry, forceQueued: Boolean = false) {
+    private fun resolveAndStart(entry: DownloadEntry) {
         resolveFresh(entry) { resolved ->
           synchronized(this) {
             // It may have been removed or finished while Telegram was answering.
             val latest = _entries.value.firstOrNull { it.messageId == entry.messageId }
-            if (latest == null || latest.state == DownloadState.Done && latest.localPath != null) {
+            if (latest == null || latest.state == DownloadState.Paused && entry.state == DownloadState.Running ||
+                latest.state == DownloadState.Done && latest.localPath != null) {
                 return@synchronized
             }
             if (resolved != null) {
                 val others = _entries.value.count {
                     it.state == DownloadState.Running && it.messageId != entry.messageId
                 }
-                val nextState = if (!forceQueued && others < MAX_ACTIVE && networkAllowed()) {
+                val nextState = if (others < MAX_ACTIVE && networkAllowed()) {
                     DownloadState.Running
                 } else {
                     DownloadState.Queued
@@ -497,9 +540,6 @@ object DownloadManager {
                 persist(refreshed)
                 if (nextState == DownloadState.Running) {
                     requestDownload(refreshed.fileId)
-                    if (refreshed.thumbFileId != 0) {
-                        requestThumbDownload(refreshed.thumbFileId)
-                    }
                 }
             } else {
                 persist(entry.copy(state = DownloadState.Paused, needsRedownload = true))
@@ -534,9 +574,6 @@ object DownloadManager {
             persist(entry.copy(sizeBytes = total, downloadedBytes = bytes, state = newState, localPath = newLocalPath))
         }
         if (done) {
-            if (entry.thumbFileId != 0) {
-                requestThumbDownload(entry.thumbFileId)
-            }
             // Phase 3: this slot is now free, so let the next queued episode start.
             promoteQueued()
         }
@@ -568,26 +605,41 @@ object DownloadManager {
             }
         }
         promoteQueued()
+        repairThumbs()
     }
 
-    /** fix2: tracks the thumbnail file's own download, so it can be shown with no network once saved. */
-    @Synchronized
-    private fun onThumbFileUpdate(file: TdApi.File) {
-        val entry = _entries.value.firstOrNull { it.thumbFileId == file.id } ?: return
-        val local = file.local
-        val path = local?.path
-        if (local == null || !local.isDownloadingCompleted || path.isNullOrEmpty()) return
-        if (entry.thumbLocalPath != path) {
-            persist(entry.copy(thumbLocalPath = path))
+    private val thumbLock = Mutex()
+    private val thumbTried = HashSet<String>()
+    private var overridesAsked = false
+
+    /** Gives every saved episode its own picture, also repairing ones saved before. */
+    private fun repairThumbs() {
+        val context = appContext ?: return
+        if (TelegramAuth.state.value !is AuthState.Ready) return
+        if (!overridesAsked) {
+            overridesAsked = true
+            ConfigRepository.refresh()
+            return
         }
-    }
-
-    /** fix2: asks TDLib to fetch and keep the thumbnail file on disk too. */
-    private fun requestThumbDownload(thumbFileId: Int) {
-        TelegramAuth.request(TdApi.DownloadFile(thumbFileId, 2, 0, 0, false)) { r ->
-            if (r is TdApi.File) {
-                TdFileStateRegistry.update(r)
-                onThumbFileUpdate(r)
+        scope.launch {
+            if (!thumbLock.tryLock()) return@launch
+            try {
+                for (e in _entries.value) {
+                    if (DownloadThumbs.ownPath(e) != null) continue
+                    // One try while downloading and one more when finished.
+                    if (!thumbTried.add("" + e.messageId + (e.state == DownloadState.Done))) continue
+                    val path = DownloadThumbs.create(context, e) ?: continue
+                    synchronized(this@DownloadManager) {
+                        val latest = _entries.value.firstOrNull { it.messageId == e.messageId }
+                        if (latest != null) {
+                            persist(latest.copy(thumbLocalPath = path))
+                        } else {
+                            DownloadThumbs.delete(context, e.messageId)
+                        }
+                    }
+                }
+            } finally {
+                thumbLock.unlock()
             }
         }
     }
@@ -635,7 +687,7 @@ object DownloadManager {
             return EnqueueResult.NotEnoughSpace
         }
         val group = SeriesRepository.series.value.firstOrNull { it.episodeIds.contains(messageId) }
-        val nextState = if (activeCount() < MAX_ACTIVE && networkAllowed()) DownloadState.Running else DownloadState.Queued
+        val nextState = DownloadState.Queued
         val entry = DownloadEntry(
             messageId = messageId,
             chatId = ChannelRepository.currentChatId(),
@@ -652,19 +704,17 @@ object DownloadManager {
             downloadedBytes = 0L,
             needsRedownload = false
         )
+        rememberGroup(entry)
         persist(entry)
-        if (nextState == DownloadState.Running) {
-            requestDownload(fileId)
-        }
-        if (entry.thumbFileId != 0) {
-            requestThumbDownload(entry.thumbFileId)
-        }
+        promoteSoon()
         return EnqueueResult.Added
     }
 
     fun start(fileId: Int) {
         val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
-        resolveAndStart(entry)
+        if (entry.state == DownloadState.Running || entry.needsRedownload && entry.chatId == 0L) return
+        persist(entry.copy(state = DownloadState.Queued, needsRedownload = false, failReason = null))
+        promoteSoon()
     }
 
     @Synchronized
@@ -699,6 +749,7 @@ object DownloadManager {
     fun remove(fileId: Int) {
         val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
         cancelThenDelete(fileId)
+        appContext?.let { DownloadThumbs.delete(it, entry.messageId) }
         _entries.value = _entries.value.filter { it.messageId != entry.messageId }
         syncForegroundService()
         writes.trySend { dao.deleteByMessageId(entry.messageId) }
@@ -709,6 +760,7 @@ object DownloadManager {
     fun removeAll() {
         for (e in _entries.value) {
             cancelThenDelete(e.fileId)
+            appContext?.let { DownloadThumbs.delete(it, e.messageId) }
         }
         _entries.value = emptyList()
         syncForegroundService()
@@ -768,22 +820,26 @@ object DownloadManager {
                             val total = maxOf(r.size.toLong(), r.expectedSize.toLong(), withChat.sizeBytes)
                             val bytes = if (done) total else (local?.downloadedSize?.toLong() ?: withChat.downloadedBytes)
                             val newLocalPath = if (done) (local?.path?.takeIf { it.isNotEmpty() } ?: withChat.localPath) else withChat.localPath
-                            persist(
-                                withChat.copy(
-                                    fileId = resolved.videoFileId,
-                                    thumbFileId = if (resolved.thumbnailFileId != 0) resolved.thumbnailFileId else withChat.thumbFileId,
-                                    uniqueId = resolved.uniqueId.ifEmpty { withChat.uniqueId },
-                                    sizeBytes = total,
-                                    downloadedBytes = bytes,
-                                    state = newState,
-                                    localPath = newLocalPath,
-                                    needsRedownload = false
-                                )
-                            )
+                            synchronized(this@DownloadManager) {
+                                // Build on the newest entry: it may have moved in the line meanwhile.
+                                val latest = _entries.value.firstOrNull { it.messageId == withChat.messageId }
+                                if (latest != null) {
+                                    persist(
+                                        latest.copy(
+                                            fileId = resolved.videoFileId,
+                                            uniqueId = resolved.uniqueId.ifEmpty { latest.uniqueId },
+                                            sizeBytes = total,
+                                            downloadedBytes = bytes,
+                                            state = if (done) DownloadState.Done
+                                                else if (latest.state == DownloadState.Done) DownloadState.Paused
+                                                else latest.state,
+                                            localPath = newLocalPath,
+                                            needsRedownload = false
+                                        )
+                                    )
+                                }
+                            }
                         }
-                    }
-                    if (resolved.thumbnailFileId != 0) {
-                        requestThumbDownload(resolved.thumbnailFileId)
                     }
                 } else {
                     persist(withChat.copy(needsRedownload = true))
