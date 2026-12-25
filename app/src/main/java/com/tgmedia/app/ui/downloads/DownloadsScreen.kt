@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.downloads
 
+import com.tgmedia.app.downloads.displayName
 import com.tgmedia.app.ui.components.glassGloss
 import com.tgmedia.app.ui.components.glassChip
 import androidx.compose.animation.core.LinearEasing
@@ -337,12 +338,14 @@ private fun ActiveCard(entry: DownloadEntry, onRequestCancel: () -> Unit) {
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
+                    val badges by SeriesRepository.badges.collectAsState()
                     Text(
-                        entry.title,
+                        (entry.groupTitle?.let { it + " · " } ?: "") +
+                            entry.displayName(badges[entry.messageId], null),
                         color = look.text,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(status, color = look.textSecondary, fontSize = 12.sp)
