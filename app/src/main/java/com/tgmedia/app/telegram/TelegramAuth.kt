@@ -44,6 +44,9 @@ object TelegramAuth {
 
     private fun createClient() {
         try {
+            // TDLib writes very detailed logs unless told otherwise, which slows downloads.
+            // 1 keeps errors only.
+            runCatching { Client.execute(TdApi.SetLogVerbosityLevel(1)) }
             client = Client.create(
                 Client.ResultHandler { obj -> onUpdate(obj) },
                 Client.ExceptionHandler { e -> fail(e) },
