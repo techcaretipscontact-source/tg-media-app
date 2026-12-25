@@ -279,7 +279,27 @@ fun StreamingPlayerScreen(
         settingsOpen = false
     }
 
-    val fileId = current.videoFileId
+    // Qualities of this video. Saved files play as they are, so none are offered for them.
+    val variants = if (offline || current.localPath != null) emptyList()
+        else com.tgmedia.app.series.QualityStore.sets[current.messageId].orEmpty()
+    val qualityPrefs = remember { context.getSharedPreferences("player_quality", android.content.Context.MODE_PRIVATE) }
+    var preferred by remember { mutableStateOf(qualityPrefs.getString("label", null) ?: "720p") }
+    var variantItems by remember { mutableStateOf<Map<Long, MediaItem>>(emptyMap()) }
+    val carry = remember { HashMap<Long, Long>() }
+    LaunchedEffect(variants) {
+        if (variants.isNotEmpty()) {
+            com.tgmedia.app.telegram.ChannelRepository.fetchByIds(variants.map { it.messageId }) { found ->
+                variantItems = variantItems + found.associateBy { it.messageId }
+            }
+        }
+    }
+    // The chosen quality, or the closest one this video has.
+    fun height(label: String) = label.removeSuffix("p").toIntOrNull() ?: 0
+    val available = variants.filter { (variantItems[it.messageId]?.videoFileId ?: 0) != 0 }
+    val chosen = available.minByOrNull { kotlin.math.abs(height(it.label) - height(preferred)) }
+    val playing = chosen?.let { variantItems[it.messageId] } ?: current
+
+    val fileId = playing.videoFileId
     // fix2: play straight from the saved file when we have one on disk, no TDLib round trip (works offline)
     val localFile = current.localPath?.let { p -> JFile(p).takeIf { it.exists() } }
 
@@ -305,14 +325,15 @@ fun StreamingPlayerScreen(
             if (localFile != null) {
                 setMediaItem(Media3Item.fromUri(Uri.fromFile(localFile)))
             } else {
-                val dataSourceFactory = TelegramDataSource.Factory(fileId, current.sizeBytes)
+                val dataSourceFactory = TelegramDataSource.Factory(fileId, playing.sizeBytes)
                 val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory, DefaultExtractorsFactory())
                     .createMediaSource(Media3Item.fromUri(Uri.parse("tdlib://file/" + fileId)))
                 setMediaSource(mediaSource)
             }
             // fix: while the Continue-Play gate is still waiting on this (the very first) episode,
             // start from 0:00 instead of resuming, and don't auto-play until the user confirms.
-            val resumeAt = if (continueConfirmed) PlaybackPositionStore.get(current.messageId, fileId) else 0L
+            val resumeAt = carry.remove(current.messageId)
+                ?: if (continueConfirmed) PlaybackPositionStore.get(current.messageId, fileId) else 0L
             if (resumeAt > 0) seekTo(resumeAt)
             prepare()
             playWhenReady = continueConfirmed
@@ -329,6 +350,9 @@ fun StreamingPlayerScreen(
     DisposableEffect(exoPlayer) {
         onDispose {
             PlaybackPositionStore.save(current.messageId, fileId, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            // Keeps the place when only the quality changes.
+            val at = exoPlayer.currentPosition
+            if (at > 0 && (exoPlayer.duration <= 0 || at < exoPlayer.duration - 10_000)) carry[current.messageId] = at
             exoPlayer.release()
             // Stop fetching a streamed file nobody is watching. A saved download keeps going.
             if (localFile == null && DownloadManager.entries.value.none { it.fileId == fileId }) {
@@ -760,6 +784,21 @@ fun StreamingPlayerScreen(
                                 .clickable(enabled = true) { }
                                 .padding(16.dp)
                         ) {
+                            if (available.size > 1) {
+                                Text("Quality", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    available.sortedByDescending { height(it.label) }.forEach { v ->
+                                        TextButton(onClick = {
+                                            preferred = v.label
+                                            qualityPrefs.edit().putString("label", v.label).apply()
+                                            settingsOpen = false
+                                        }) {
+                                            Text(if (v == chosen) "✓ " + v.label else v.label, color = Color.White)
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(12.dp))
+                            }
                             Text("Speed", color = Color.White, style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.height(12.dp))
                             Column {
