@@ -1,5 +1,15 @@
 package com.tgmedia.app.ui.watch
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.IconButton
+import com.tgmedia.app.config.ConfigRepository
+import com.tgmedia.app.downloads.episodeName
+import com.tgmedia.app.network.NetworkStatus
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import com.tgmedia.app.ui.components.glassGloss
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,7 +20,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,14 +29,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -35,7 +41,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -51,7 +56,6 @@ import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.telegram.ChannelRepository
 import com.tgmedia.app.telegram.MediaItem
 import com.tgmedia.app.ui.theme.LocalAppLook
-import kotlinx.coroutines.launch
 
 /** One row's state in the sheet: whether it can be ticked, and why not when it can't. */
 private sealed interface RowStatus {
@@ -67,40 +71,66 @@ private data class EpisodeRow(
 )
 
 /**
- * The Download bottom sheet opened from the Watch page's Download button. Loads every episode of
- * [series] by [episodeIds] - the group's full list, not just whatever the Watch page already has on
- * screen, since that list may be filtered/partial - and lets the user tick which ones to save, then
- * enqueues them all through [DownloadManager.enqueue] on tapping Download.
- *
- * Assumption: an episode that already has a DownloadEntry in Paused or Failed state (saved earlier
- * from the Downloads tab) is shown as a normal, tickable row rather than a disabled one -
- * DownloadManager.enqueue() resumes such an entry when asked to enqueue it again, so ticking it and
- * tapping Download is the natural way to resume it from here too.
- *
- * Assumption: an episode id that still has no MediaItem after fetchByIds's retries (a message TDLib
- * never returned) is left out of the row list entirely, rather than shown as an error row - it still
- * counts towards the Total EP / Missing EP numbering below, since that only needs the episode's
- * number (badge or list position), not the loaded item itself.
+ * The Download list, shown under the player so the video keeps playing. It closes only with the X
+ * button or Back. Every time it opens it loads fresh from Telegram and counts 0..100%; nothing is
+ * kept from the last time.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadSheet(
     series: SeriesGroup,
     episodeIds: List<Long>,
     onDismiss: () -> Unit,
-    onDownloadStarted: (Set<Long>) -> Unit
+    onDownloadStarted: (Set<Long>) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val look = LocalAppLook.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
+    val online by NetworkStatus.online.collectAsState()
+    var episodes by remember(episodeIds) { mutableStateOf<List<MediaItem>?>(null) }
+    var percent by remember(episodeIds) { mutableStateOf(0) }
+    var target by remember(episodeIds) { mutableStateOf(0) }
+    var failed by remember(episodeIds) { mutableStateOf(false) }
+    var attempt by remember(episodeIds) { mutableStateOf(0) }
 
-    fun dismissSheet() {
-        scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
+    BackHandler { onDismiss() }
+
+    // Counts up one by one towards the real progress.
+    LaunchedEffect(episodeIds, attempt) {
+        while (percent < 100) {
+            if (percent < target) percent++
+            delay(15)
+        }
     }
 
-    var episodes by remember(episodeIds) { mutableStateOf<List<MediaItem>?>(null) }
-    LaunchedEffect(episodeIds) {
-        ChannelRepository.fetchByIds(episodeIds) { list -> episodes = list }
+    LaunchedEffect(episodeIds, attempt, online) {
+        if (!online || episodes != null) return@LaunchedEffect
+        failed = false
+        val result = withTimeoutOrNull(45_000L) {
+            val groups = CompletableDeferred<Boolean>()
+            SeriesRepository.refresh { groups.complete(it) }
+            groups.await()
+            target = maxOf(target, 20)
+            val titles = CompletableDeferred<Boolean>()
+            ConfigRepository.refresh { titles.complete(it) }
+            titles.await()
+            target = maxOf(target, 40)
+
+            val chunks = episodeIds.chunked(maxOf(1, (episodeIds.size + 5) / 6))
+            val all = ArrayList<MediaItem>()
+            chunks.forEachIndexed { index, chunk ->
+                val part = CompletableDeferred<List<MediaItem>>()
+                ChannelRepository.fetchByIds(chunk) { part.complete(it) }
+                all.addAll(part.await())
+                target = maxOf(target, 40 + 60 * (index + 1) / chunks.size)
+            }
+            all
+        }
+        if (result.isNullOrEmpty()) {
+            failed = true
+        } else {
+            target = 100
+            while (percent < 100) delay(20)
+            episodes = result
+        }
     }
 
     val entries by DownloadManager.entries.collectAsState()
@@ -108,23 +138,43 @@ fun DownloadSheet(
     // Keyed by messageId; only rows that are RowStatus.Selectable ever get an entry here.
     val selected = remember(episodeIds) { mutableStateMapOf<Long, Boolean>() }
 
-    ModalBottomSheet(
-        onDismissRequest = { dismissSheet() },
-        sheetState = sheetState,
-        containerColor = if (look.solid) look.bg else look.bg.copy(alpha = 0.93f)
-    ) {
+    val overrides by ConfigRepository.overrides.collectAsState()
+
+    Column(modifier = modifier.background(look.bg)) {
         val loaded = episodes
         if (loaded == null) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = series.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = look.text,
+                    modifier = Modifier.weight(1f).padding(horizontal = 20.dp)
+                )
+                CloseButton(onDismiss)
+            }
             Column(
                 modifier = Modifier.fillMaxWidth().padding(32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                CircularProgressIndicator()
-                Spacer(Modifier.height(12.dp))
-                Text("Loading episodes…", color = look.textSecondary)
-                Spacer(Modifier.height(24.dp))
+                when {
+                    !online -> Text("No Internet Connection", color = look.text)
+                    failed -> {
+                        Text("Could not load the episodes.", color = look.text)
+                        TextButton(onClick = {
+                            percent = 0
+                            target = 0
+                            attempt++
+                        }) { Text("Retry") }
+                    }
+                    else -> {
+                        CircularProgressIndicator()
+                        Spacer(Modifier.height(12.dp))
+                        Text("Loading..." + percent + "%", color = look.textSecondary)
+                    }
+                }
             }
-            return@ModalBottomSheet
+            return@Column
         }
 
         val byId = loaded.associateBy { it.messageId }
@@ -153,7 +203,13 @@ fun DownloadSheet(
         val selectedRows = rows.filter { it.status == RowStatus.Selectable && selected[it.item.messageId] == true }
         val selectedSize = selectedRows.sumOf { it.item.sizeBytes }
 
-        Column(modifier = Modifier.fillMaxWidth()) {
+        val selectableRows = rows.filter { it.status == RowStatus.Selectable }
+        val allSelected = selectableRows.isNotEmpty() &&
+            selectableRows.all { selected[it.item.messageId] == true }
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = series.title,
                 style = MaterialTheme.typography.titleMedium,
@@ -174,9 +230,12 @@ fun DownloadSheet(
                 color = look.textSecondary,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
             )
+            }
+            CloseButton(onDismiss)
+            }
             HorizontalDivider(color = look.text.copy(alpha = 0.08f), modifier = Modifier.padding(top = 8.dp))
 
-            LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+            LazyColumn(modifier = Modifier.weight(1f)) {
                 items(rows, key = { it.item.messageId }) { row ->
                     EpisodeRowView(
                         row = row,
@@ -193,14 +252,16 @@ fun DownloadSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = {
-                    for (row in rows) {
-                        if (row.status == RowStatus.Selectable) {
-                            selected[row.item.messageId] = true
+                TextButton(
+                    enabled = selectableRows.isNotEmpty(),
+                    onClick = {
+                        val select = !allSelected
+                        for (row in selectableRows) {
+                            selected[row.item.messageId] = select
                         }
                     }
-                }) {
-                    Text("Select All")
+                ) {
+                    Text(if (allSelected) "Deselect All" else "Select All")
                 }
 
                 val canDownload = selectedRows.isNotEmpty()
@@ -215,7 +276,11 @@ fun DownloadSheet(
                                 val result = DownloadManager.enqueue(
                                     row.item.videoFileId,
                                     row.item.sizeBytes,
-                                    row.item.caption.ifBlank { row.label }
+                                    episodeName(
+                                        row.label,
+                                        overrides[row.item.messageId]?.title?.takeIf { it.isNotBlank() }
+                                            ?: row.item.caption
+                                    )
                                 )
                                 // NotEnoughSpace/AlreadyQueued/etc can still happen here (e.g. the
                                 // combined size of a big batch outruns free space partway through);
@@ -227,7 +292,7 @@ fun DownloadSheet(
                             if (batch.isNotEmpty()) {
                                 onDownloadStarted(batch)
                             }
-                            dismissSheet()
+                            onDismiss()
                         }
                         .padding(horizontal = 20.dp, vertical = 12.dp)
                 ) {
@@ -239,6 +304,13 @@ fun DownloadSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CloseButton(onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.padding(end = 8.dp)) {
+        Icon(Icons.Filled.Close, contentDescription = "Close", tint = LocalAppLook.current.text)
     }
 }
 
