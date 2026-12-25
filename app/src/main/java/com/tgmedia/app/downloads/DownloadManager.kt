@@ -1,5 +1,9 @@
 package com.tgmedia.app.downloads
 
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
@@ -195,6 +199,11 @@ object DownloadManager {
     private var connectivityManager: ConnectivityManager? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    // Database writes run one at a time, in the order they were made.
+    private val writes = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    // How often running downloads are checked directly with Telegram.
+    private const val CHECK_EVERY_MS = 5_000L
+
     private lateinit var db: TgDatabase
     private lateinit var dao: DownloadDao
     private var startupHandled = false
@@ -228,14 +237,25 @@ object DownloadManager {
         dao = db.downloadDao()
         scope.launch {
             migrateFromPrefsIfNeeded()
-            dao.observeAll().collect { list ->
-                val mapped = list.map { it.toDownloadEntry() }
-                _entries.value = mapped
-                syncForegroundService()
-                if (!startupHandled) {
-                    startupHandled = true
-                    autoResumeOnStartup(mapped)
+            // Read once. After this the list in memory is the truth, so an older database row
+            // can never turn a finished download back into a running one.
+            val saved = dao.observeAll().first().map { it.toDownloadEntry() }
+            synchronized(this@DownloadManager) {
+                _entries.update { now ->
+                    saved.filter { s -> now.none { it.messageId == s.messageId } } + now
                 }
+            }
+            syncForegroundService()
+            if (!startupHandled) {
+                startupHandled = true
+                autoResumeOnStartup(saved)
+            }
+            launch {
+                for (write in writes) runCatching { write() }
+            }
+            while (true) {
+                delay(CHECK_EVERY_MS)
+                checkRunning()
             }
         }
         scope.launch {
@@ -364,12 +384,13 @@ object DownloadManager {
      * so queue/capacity decisions right after this call see the change at once instead of waiting
      * for Room's own update notification to come back around.
      */
+    @Synchronized
     private fun persist(entry: DownloadEntry) {
         val current = _entries.value
         val idx = current.indexOfFirst { it.messageId == entry.messageId }
         _entries.value = if (idx >= 0) current.toMutableList().also { it[idx] = entry } else current + entry
         syncForegroundService()
-        scope.launch { dao.upsert(entry.toEntity()) }
+        writes.trySend { dao.upsert(entry.toEntity()) }
     }
 
     private fun activeCount(): Int = _entries.value.count { it.state == DownloadState.Running }
@@ -379,6 +400,7 @@ object DownloadManager {
      * Phase 4: does nothing at all while Wi-Fi only is on and there is no Wi-Fi - the entries
      * simply stay Queued until [onNetworkMaybeChanged] calls this again once Wi-Fi returns.
      */
+    @Synchronized
     private fun promoteQueued() {
         if (!networkAllowed()) return
         var free = MAX_ACTIVE - activeCount()
@@ -449,8 +471,17 @@ object DownloadManager {
      */
     private fun resolveAndStart(entry: DownloadEntry, forceQueued: Boolean = false) {
         resolveFresh(entry) { resolved ->
+          synchronized(this) {
+            // It may have been removed or finished while Telegram was answering.
+            val latest = _entries.value.firstOrNull { it.messageId == entry.messageId }
+            if (latest == null || latest.state == DownloadState.Done && latest.localPath != null) {
+                return@synchronized
+            }
             if (resolved != null) {
-                val nextState = if (!forceQueued && activeCount() < MAX_ACTIVE && networkAllowed()) {
+                val others = _entries.value.count {
+                    it.state == DownloadState.Running && it.messageId != entry.messageId
+                }
+                val nextState = if (!forceQueued && others < MAX_ACTIVE && networkAllowed()) {
                     DownloadState.Running
                 } else {
                     DownloadState.Queued
@@ -473,13 +504,18 @@ object DownloadManager {
             } else {
                 persist(entry.copy(state = DownloadState.Paused, needsRedownload = true))
             }
+          }
         }
     }
 
+    @Synchronized
     private fun onFileUpdate(file: TdApi.File) {
         val entry = _entries.value.firstOrNull { it.fileId == file.id } ?: return
+        if (!sameFile(entry, file)) return
         val local = file.local
         val done = local != null && local.isDownloadingCompleted
+        // A late progress message must not undo a finished download.
+        if (!done && entry.state == DownloadState.Done) return
         if (!done) {
             // fix1: throttle progress writes to at most one every 300ms per file
             val now = System.currentTimeMillis()
@@ -506,7 +542,36 @@ object DownloadManager {
         }
     }
 
+    private fun sameFile(entry: DownloadEntry, file: TdApi.File): Boolean {
+        val id = file.remote?.uniqueId ?: ""
+        return entry.uniqueId.isEmpty() || id.isEmpty() || id == entry.uniqueId
+    }
+
+    /**
+     * Safety net: asks Telegram about every running download. A finished one is marked Done, one
+     * that stopped by itself is started again, and waiting ones are moved up.
+     */
+    private fun checkRunning() {
+        for (e in _entries.value) {
+            if (e.state != DownloadState.Running) continue
+            TelegramAuth.request(TdApi.GetFile(e.fileId)) { r ->
+                if (r !is TdApi.File || !sameFile(e, r)) return@request
+                TdFileStateRegistry.update(r)
+                onFileUpdate(r)
+                val local = r.local ?: return@request
+                val stillRunning = _entries.value.any {
+                    it.messageId == e.messageId && it.state == DownloadState.Running
+                }
+                if (stillRunning && !local.isDownloadingCompleted && !local.isDownloadingActive && networkAllowed()) {
+                    requestDownload(e.fileId)
+                }
+            }
+        }
+        promoteQueued()
+    }
+
     /** fix2: tracks the thumbnail file's own download, so it can be shown with no network once saved. */
+    @Synchronized
     private fun onThumbFileUpdate(file: TdApi.File) {
         val entry = _entries.value.firstOrNull { it.thumbFileId == file.id } ?: return
         val local = file.local
@@ -540,6 +605,7 @@ object DownloadManager {
         }
     }
 
+    @Synchronized
     private fun onDownloadFailed(fileId: Int, reason: String?) {
         val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
         persist(entry.copy(state = DownloadState.Failed, failReason = reason?.ifBlank { null } ?: "Download failed"))
@@ -601,6 +667,7 @@ object DownloadManager {
         resolveAndStart(entry)
     }
 
+    @Synchronized
     fun pause(fileId: Int) {
         val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
         TelegramAuth.request(TdApi.CancelDownloadFile(fileId, false)) { }
@@ -628,22 +695,24 @@ object DownloadManager {
     fun cancel(fileId: Int) = remove(fileId)
 
     /** Removes a video from the downloads and deletes its file (the UI confirms this first). */
+    @Synchronized
     fun remove(fileId: Int) {
         val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
         cancelThenDelete(fileId)
         _entries.value = _entries.value.filter { it.messageId != entry.messageId }
         syncForegroundService()
-        scope.launch { dao.deleteByMessageId(entry.messageId) }
+        writes.trySend { dao.deleteByMessageId(entry.messageId) }
         promoteQueued()
     }
 
+    @Synchronized
     fun removeAll() {
         for (e in _entries.value) {
             cancelThenDelete(e.fileId)
         }
         _entries.value = emptyList()
         syncForegroundService()
-        scope.launch { dao.deleteAll() }
+        writes.trySend { dao.deleteAll() }
     }
 
     /** Phase 3: wipes every saved download (TDLib files and the Room list) on logout. */
