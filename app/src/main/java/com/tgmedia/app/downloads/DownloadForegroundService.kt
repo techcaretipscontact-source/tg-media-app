@@ -50,7 +50,7 @@ class DownloadForegroundService : Service() {
                 .map { list -> list.filter { it.state == DownloadState.Running || it.state == DownloadState.Queued } }
                 .distinctUntilChanged()
                 .collect { relevant ->
-                    if (relevant.none { it.state == DownloadState.Running }) {
+                    if (relevant.isEmpty()) {
                         // Nothing left to protect. DownloadManager.sync() also sends stopService
                         // for this case, but checking here too covers the in-between frame where
                         // the last Running entry finished or was paused right as this collects.
@@ -102,7 +102,7 @@ class DownloadForegroundService : Service() {
 
         when {
             running.isEmpty() -> builder
-                .setContentTitle(if (queued > 0) "Waiting for Wi-Fi" else "Downloads paused")
+                .setContentTitle(if (queued > 0) "Waiting to download" else "Downloads paused")
                 .setContentText(if (queued > 0) "$queued video" + (if (queued == 1) "" else "s") + " queued" else null)
 
             running.size == 1 -> {
@@ -146,11 +146,14 @@ class DownloadForegroundService : Service() {
          * one, is a harmless no-op.
          */
         fun sync(context: Context, entries: List<DownloadEntry>) {
+            // Stays on while something waits in line too: Android may refuse to start it again
+            // from the background between two episodes.
             val hasRunning = entries.any { it.state == DownloadState.Running }
+            val hasQueued = entries.any { it.state == DownloadState.Queued }
             val intent = Intent(context, DownloadForegroundService::class.java)
             if (hasRunning) {
-                ContextCompat.startForegroundService(context, intent)
-            } else {
+                runCatching { ContextCompat.startForegroundService(context, intent) }
+            } else if (!hasQueued) {
                 context.stopService(intent)
             }
         }
