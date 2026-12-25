@@ -1,5 +1,9 @@
 package com.tgmedia.app.ui.player
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.foundation.layout.width
 import com.tgmedia.app.downloads.numberFromTitle
 import com.tgmedia.app.ui.components.glassSurface
 import com.tgmedia.app.ui.components.glassGloss
@@ -172,7 +176,12 @@ fun StreamingPlayerScreen(
     minimized: Boolean = false,
     onMinimize: () -> Unit = {},
     onExpand: () -> Unit = {},
-    onClose: () -> Unit = {}
+    onClose: () -> Unit = {},
+    // Floating screen: a small box that can be moved. minimized is also true while floating.
+    floating: Boolean = false,
+    onFloat: (Offset) -> Unit = {},
+    onFloatDrag: (Offset) -> Unit = {},
+    onFloatDragEnd: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -221,6 +230,9 @@ fun StreamingPlayerScreen(
     }
 
     PlaybackPositionStore.init(context)
+
+    // Where the video is on the screen, to open the floating screen where the finger is.
+    val videoOrigin = remember { mutableStateOf(Offset.Zero) }
 
     DisposableEffect(isFullscreen, activity) {
         val win = activity?.window
@@ -410,10 +422,16 @@ fun StreamingPlayerScreen(
 
     Column(
         modifier = modifier
-            .then(if (minimized) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
+            .then(
+                when {
+                    floating -> Modifier.width(FLOAT_WIDTH).clip(RoundedCornerShape(FLOAT_CORNER))
+                    minimized -> Modifier.fillMaxWidth()
+                    else -> Modifier.fillMaxSize()
+                }
+            )
             // Outside graphicsLayer, so the finger position is not affected by the movement.
-            .pointerInput(minimized, portrait) {
-                if (!minimized && !portrait) return@pointerInput
+            .pointerInput(minimized, portrait, floating) {
+                if (floating || (!minimized && !portrait)) return@pointerInput
                 val videoHeight = 240.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -444,10 +462,11 @@ fun StreamingPlayerScreen(
             .graphicsLayer { translationY = dragY.value }
             // Glass rim on the mini player.
             .then(
-                if (minimized && !look.solid) Modifier.glassSurface(14.dp, elevated = true) else Modifier
+                if (minimized && !floating && !look.solid) Modifier.glassSurface(14.dp, elevated = true) else Modifier
             )
             .background(
                 when {
+                    floating -> Color.Black
                     minimized -> if (look.solid) look.solidCard else look.solidCard.copy(alpha = 0.90f)
                     showGroupUi || offline -> look.bg
                     else -> Color.Black
@@ -460,6 +479,7 @@ fun StreamingPlayerScreen(
         ) {
         Box(
             modifier = when {
+                floating -> Modifier.size(width = FLOAT_WIDTH, height = FLOAT_HEIGHT)
                 minimized -> Modifier.size(width = MINI_HEIGHT * 16 / 9, height = MINI_HEIGHT)
                 isFullscreen -> Modifier.fillMaxSize()
                 else -> Modifier.fillMaxWidth().height(240.dp)
@@ -487,7 +507,8 @@ fun StreamingPlayerScreen(
                     modifier = Modifier.fillMaxSize()
                         // fix2: keyed on exoPlayer too, so a stale closure from the previous
                         // (already released) player can never handle a gesture after a switch.
-                        .pointerInput(isLocked, exoPlayer) {
+                        .onGloballyPositioned { videoOrigin.value = it.positionInWindow() }
+                        .pointerInput(isLocked, exoPlayer, portrait, continueConfirmed, minimized) {
                             detectTapGestures(
                                 onPress = {
                                     tryAwaitRelease()
@@ -496,8 +517,11 @@ fun StreamingPlayerScreen(
                                         exoPlayer.setPlaybackSpeed(speed)
                                     }
                                 },
-                                onLongPress = {
-                                    if (!isLocked) {
+                                onLongPress = { offset ->
+                                    if (portrait && !minimized) {
+                                        // Portrait: floating screen. Landscape keeps 2x.
+                                        if (continueConfirmed) onFloat(videoOrigin.value + offset)
+                                    } else if (!isLocked) {
                                         isFastForward = true
                                         exoPlayer.setPlaybackSpeed(2f)
                                     }
@@ -783,13 +807,32 @@ fun StreamingPlayerScreen(
                 }
             }
             // Covers the video in the mini player so a tap expands it instead of reaching the player.
-            if (minimized) {
-                Box(Modifier.matchParentSize().clickable { onExpand() })
+            if (floating) {
+                FloatingControls(
+                    playing = isPlaying && continueConfirmed,
+                    progress = if (durationMs > 0L) positionMs.toFloat() / durationMs.toFloat() else 0f,
+                    onPlayPause = {
+                        if (!continueConfirmed) {
+                            continueConfirmed = true
+                        } else if (isPlaying) {
+                            exoPlayer.pause()
+                        } else {
+                            exoPlayer.play()
+                        }
+                    },
+                    onClose = onClose,
+                    onExpand = onExpand,
+                    onDrag = onFloatDrag,
+                    onDragEnd = onFloatDragEnd,
+                    modifier = Modifier.matchParentSize()
+                )
+            } else if (minimized) {
+                Box(Modifier.matchParentSize().tapOrHold(onExpand, onFloat))
             }
         }
-        if (minimized) {
+        if (minimized && !floating) {
             Column(
-                modifier = Modifier.weight(1f).height(MINI_HEIGHT).clickable { onExpand() }.padding(horizontal = 10.dp),
+                modifier = Modifier.weight(1f).height(MINI_HEIGHT).tapOrHold(onExpand, onFloat).padding(horizontal = 10.dp),
                 verticalArrangement = Arrangement.Center
             ) {
                 Text(title, color = look.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
