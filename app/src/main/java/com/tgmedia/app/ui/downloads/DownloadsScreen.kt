@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.downloads
 
+import androidx.compose.material.icons.filled.Delete
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.rememberUpdatedState
 import android.os.SystemClock
@@ -74,7 +75,9 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
     val series by SeriesRepository.series.collectAsState()
     val wifiOnly by DownloadManager.wifiOnly.collectAsState()
     var menuOpen by remember { mutableStateOf(false) }
-    var confirmClear by remember { mutableStateOf(false) }
+    var confirmCancelAll by remember { mutableStateOf(false) }
+    var confirmDeleteDone by remember { mutableStateOf(false) }
+    var deleteMenuOpen by remember { mutableStateOf(false) }
     // Phase 3: Cancel on an active download now asks first; this holds which one, if any.
     var confirmCancelFor by remember { mutableStateOf<Int?>(null) }
 
@@ -125,10 +128,10 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
-                        text = { Text("Delete all downloads") },
+                        text = { Text("Cancel all downloads") },
                         onClick = {
                             menuOpen = false
-                            confirmClear = true
+                            confirmCancelAll = true
                         }
                     )
                     DropdownMenuItem(
@@ -186,10 +189,6 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
                             fraction = if (total > 0L) used.toFloat() / total.toFloat() else 0f,
                             height = 8.dp
                         )
-                        if (entries.isNotEmpty()) {
-                            Spacer(Modifier.height(10.dp))
-                            ActionPill("Clear cache", false, Modifier.fillMaxWidth()) { confirmClear = true }
-                        }
                     }
                 }
             }
@@ -201,7 +200,30 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
                 }
             }
 
-            item(key = "doneTitle") { Heading("Downloaded") }
+            item(key = "doneTitle") {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.weight(1f)) { Heading("Downloaded") }
+                    if (done.isNotEmpty()) {
+                        Box {
+                            Box(
+                                modifier = Modifier.size(48.dp).pressable { deleteMenuOpen = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = look.text)
+                            }
+                            DropdownMenu(expanded = deleteMenuOpen, onDismissRequest = { deleteMenuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Delete all downloads") },
+                                    onClick = {
+                                        deleteMenuOpen = false
+                                        confirmDeleteDone = true
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             if (groups.isEmpty()) {
                 item(key = "empty") {
                     Text(
@@ -216,19 +238,36 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
         }
     }
 
-    if (confirmClear) {
+    if (confirmCancelAll) {
         AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text("Delete all downloads?") },
-            text = { Text("All saved videos will be removed from this phone.") },
+            onDismissRequest = { confirmCancelAll = false },
+            title = { Text("Cancel all downloads?") },
+            text = { Text("Every unfinished download will be stopped and removed. Downloaded videos stay.") },
             confirmButton = {
                 TextButton(onClick = {
-                    DownloadManager.removeAll()
-                    confirmClear = false
-                }) { Text("Delete") }
+                    DownloadManager.cancelAll()
+                    confirmCancelAll = false
+                }) { Text("Confirm") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+                TextButton(onClick = { confirmCancelAll = false }) { Text("Keep") }
+            }
+        )
+    }
+
+    if (confirmDeleteDone) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteDone = false },
+            title = { Text("Delete all downloads?") },
+            text = { Text("All downloaded videos will be removed from this phone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    DownloadManager.removeDownloaded()
+                    confirmDeleteDone = false
+                }) { Text("Confirm") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteDone = false }) { Text("Cancel") }
             }
         )
     }
@@ -347,12 +386,14 @@ private fun ActiveCard(entry: DownloadEntry, onRequestCancel: () -> Unit) {
     val look = LocalAppLook.current
     val percent = (entry.progress * 100f).toInt()
     val speed = downloadSpeed(entry)
+    val wifiOnly by DownloadManager.wifiOnly.collectAsState()
     val status = when {
         // Phase 2: a stale entry (saved before this update, or whose file no longer matches) can
         // only be removed and saved again - trying to resume it could grab the wrong video.
         entry.needsRedownload -> "Needs re-download"
         entry.state == DownloadState.Failed -> entry.failReason ?: "Failed"
-        entry.state == DownloadState.Queued -> "Waiting for a download slot"
+        entry.state == DownloadState.Queued ->
+            if (wifiOnly && DownloadManager.isWaitingForWifi()) "Waiting for Wi-Fi" else "Waiting for a download slot"
         entry.state == DownloadState.Running ->
             percent.toString() + "%" + (speed?.let { " · " + speedText(it) } ?: "")
         entry.state == DownloadState.Paused -> percent.toString() + "% (paused)"
