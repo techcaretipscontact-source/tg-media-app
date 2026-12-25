@@ -788,6 +788,9 @@ object DownloadManager {
 
     fun removeAll() = removeWhere { true }
 
+    /** Deletes the chosen saved videos, found by their message ids. */
+    fun removeMessages(ids: Set<Long>) = removeWhere { it.messageId in ids }
+
     /** Phase 3: wipes every saved download (TDLib files and the Room list) on logout. */
     fun clearForLogout() {
         removeAll()
