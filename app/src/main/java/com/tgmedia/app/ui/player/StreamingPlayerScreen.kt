@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.player
 
+import com.tgmedia.app.downloads.numberFromTitle
 import com.tgmedia.app.ui.components.glassSurface
 import com.tgmedia.app.ui.components.glassGloss
 import com.tgmedia.app.ui.components.glassChip
@@ -165,6 +166,8 @@ fun StreamingPlayerScreen(
     adminMenuSlot: (@Composable (MediaItem) -> Unit)? = null,
     // Renders the Download entry point near the group title, when not null.
     downloadSlot: (@Composable () -> Unit)? = null,
+    // When not null it takes the place of the group page below the player (the download list).
+    panelSlot: (@Composable (Modifier) -> Unit)? = null,
     // Mini player: the same composable (and the same ExoPlayer) is only laid out differently.
     minimized: Boolean = false,
     onMinimize: () -> Unit = {},
@@ -367,8 +370,10 @@ fun StreamingPlayerScreen(
     val episodeInfos = remember(items, badges) {
         items.mapIndexed { idx, item ->
             val badge = badges[item.messageId]
-            val label = (badge?.episode ?: (idx + 1)).let { n -> if (n < 10) "0" + n else n.toString() }
-            EpisodeChipInfo(item, idx, badge?.season, label)
+            // Offline there are no badges, so the number saved in the title is used.
+            val saved = if (offline) numberFromTitle(item.caption) else null
+            val label = (badge?.episode ?: saved?.second ?: (idx + 1)).let { n -> if (n < 10) "0" + n else n.toString() }
+            EpisodeChipInfo(item, idx, badge?.season ?: saved?.first, label)
         }
     }
     val seasons = remember(episodeInfos) { episodeInfos.mapNotNull { it.season }.distinct().sorted() }
@@ -755,7 +760,7 @@ fun StreamingPlayerScreen(
                 // underneath it is tappable until it is dismissed.
                 if (showContinueOverlay && !continueConfirmed && !minimized) {
                     Box(
-                        modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxSize().background(Color.Black),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -814,7 +819,9 @@ fun StreamingPlayerScreen(
         }
         }
 
-        if (!minimized && !isFullscreen && showGroupUi) {
+        if (!minimized && !isFullscreen && panelSlot != null) {
+            panelSlot(Modifier.fillMaxWidth().weight(1f))
+        } else if (!minimized && !isFullscreen && showGroupUi) {
             LazyColumn(
                 state = groupListState,
                 modifier = Modifier.fillMaxWidth().weight(1f).rubberBand(),
