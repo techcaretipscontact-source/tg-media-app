@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.drinkless.tdlib.TdApi
+import java.io.File
 import org.json.JSONArray
 
 // Phase 3: Queued (waiting for a download slot) and Failed (the download request itself errored,
@@ -291,6 +292,9 @@ object DownloadManager {
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
+
+    /** True while "Wi-Fi only" is holding the downloads back. */
+    fun isWaitingForWifi(): Boolean = _wifiOnly.value && !networkAllowed()
 
     private fun onNetworkMaybeChanged() {
         if (networkAllowed()) {
@@ -727,18 +731,6 @@ object DownloadManager {
     }
 
     /**
-     * Cancels a download, then deletes the file. The delete is only sent once TDLib has confirmed
-     * the cancel, because deleting an active download right away (two requests fired at once, with
-     * no guarantee which one TDLib finishes first) could be rejected and leave the partial file on
-     * disk - which is what was happening before this fix.
-     */
-    private fun cancelThenDelete(fileId: Int) {
-        TelegramAuth.request(TdApi.CancelDownloadFile(fileId, false)) {
-            TelegramAuth.request(TdApi.DeleteFile(fileId)) { }
-        }
-    }
-
-    /**
      * Phase 3: stops the download, deletes any partial file, and removes the item from the list
      * entirely (the user now confirms this in the UI before it is called).
      */
@@ -748,24 +740,53 @@ object DownloadManager {
     @Synchronized
     fun remove(fileId: Int) {
         val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
-        cancelThenDelete(fileId)
-        appContext?.let { DownloadThumbs.delete(it, entry.messageId) }
+        discard(entry)
         _entries.value = _entries.value.filter { it.messageId != entry.messageId }
         syncForegroundService()
         writes.trySend { dao.deleteByMessageId(entry.messageId) }
         promoteQueued()
     }
 
-    @Synchronized
-    fun removeAll() {
-        for (e in _entries.value) {
-            cancelThenDelete(e.fileId)
-            appContext?.let { DownloadThumbs.delete(it, e.messageId) }
+    /**
+     * Deletes an entry's files. The file number is asked for again first, because an old one may
+     * belong to another video after a restart. The saved path is deleted directly as well.
+     */
+    private fun discard(entry: DownloadEntry) {
+        appContext?.let { DownloadThumbs.delete(it, entry.messageId) }
+        resolveFresh(entry) { resolved ->
+            val deletePath = { entry.localPath?.let { File(it).delete() } }
+            if (resolved != null) {
+                TelegramAuth.request(TdApi.CancelDownloadFile(resolved.videoFileId, false)) {
+                    TelegramAuth.request(TdApi.DeleteFile(resolved.videoFileId)) { deletePath() }
+                }
+            } else {
+                deletePath()
+            }
         }
-        _entries.value = emptyList()
-        syncForegroundService()
-        writes.trySend { dao.deleteAll() }
     }
+
+    /** Removes many entries in one step, so no waiting one starts in the middle. */
+    @Synchronized
+    private fun removeWhere(match: (DownloadEntry) -> Boolean) {
+        val gone = _entries.value.filter(match)
+        if (gone.isEmpty()) return
+        val ids = gone.map { it.messageId }.toSet()
+        _entries.value = _entries.value.filter { it.messageId !in ids }
+        syncForegroundService()
+        for (e in gone) {
+            discard(e)
+            writes.trySend { dao.deleteByMessageId(e.messageId) }
+        }
+        promoteQueued()
+    }
+
+    /** Stops and deletes everything that is not finished: running, waiting, paused and failed. */
+    fun cancelAll() = removeWhere { it.state != DownloadState.Done }
+
+    /** Deletes the finished videos only. */
+    fun removeDownloaded() = removeWhere { it.state == DownloadState.Done }
+
+    fun removeAll() = removeWhere { true }
 
     /** Phase 3: wipes every saved download (TDLib files and the Room list) on logout. */
     fun clearForLogout() {
@@ -773,10 +794,15 @@ object DownloadManager {
         lastProgressMs.clear()
     }
 
-    /** Pauses every download that is currently running. */
+    /** Stops everything at once: the running ones and the ones waiting in line. */
+    @Synchronized
     fun pauseAll() {
         for (e in _entries.value) {
-            if (e.state == DownloadState.Running) pause(e.fileId)
+            if (e.state != DownloadState.Running && e.state != DownloadState.Queued) continue
+            if (e.state == DownloadState.Running) {
+                TelegramAuth.request(TdApi.CancelDownloadFile(e.fileId, false)) { }
+            }
+            persist(e.copy(state = DownloadState.Paused))
         }
     }
 
