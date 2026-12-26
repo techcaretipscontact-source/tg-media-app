@@ -124,11 +124,11 @@ fun Modifier.liquidGlass(
             lensLayer.renderEffect = lens.effect(
                 size = size,
                 radius = cornerRadius.toPx(),
-                bezel = 12.dp.toPx(),
-                strength = 9.dp.toPx(),
+                bezel = look.bezel.toPx(),
+                strength = look.bend.toPx(),
                 ink = Color.Transparent,
-                fill = tint,
-                blur = 3.dp.toPx()
+                fill = tint.copy(alpha = (tint.alpha * look.tintStrength).coerceAtMost(0.9f)),
+                blur = look.blur.toPx()
             )
             drawLayer(lensLayer)
         }
