@@ -34,8 +34,17 @@ object ConfigRepository {
         }
     }
 
+    // As read from the channel, before copies are folded into their main video.
+    private var raw: Map<Long, MediaOverride> = emptyMap()
+
+    /** Call again whenever the quality links change. */
+    fun applyQualities() {
+        _overrides.value = com.tgmedia.app.series.QualityStore.withCopies(raw)
+    }
+
     private fun finish(acc: LinkedHashMap<Long, MediaOverride>) {
-        _overrides.value = acc.toMap()
+        raw = acc.toMap()
+        applyQualities()
         _status.value = "Loaded " + acc.size + " override(s)."
     }
 
