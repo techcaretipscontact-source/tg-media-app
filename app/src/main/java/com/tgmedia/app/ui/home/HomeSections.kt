@@ -113,7 +113,7 @@ fun groupSubtitle(group: SeriesGroup): String {
 
 /** Big banner at the top. It cross-fades when the active featured card changes. */
 @Composable
-fun HeroSection(group: SeriesGroup?) {
+fun HeroSection(group: SeriesGroup?, photos: Map<String, Int> = emptyMap()) {
     val look = LocalAppLook.current
 
     Box(modifier = Modifier.fillMaxWidth().height(if (group != null) HERO_HEIGHT else 0.dp)) {
@@ -125,29 +125,26 @@ fun HeroSection(group: SeriesGroup?) {
                 modifier = Modifier.fillMaxSize()
             ) { g ->
                 val cover = rememberCover(g)
+                val own = photos[g.id] ?: 0
                 PosterImage(
-                    miniThumbnail = cover.mini,
-                    fileId = cover.fileId,
+                    miniThumbnail = if (own != 0) null else cover.mini,
+                    fileId = if (own != 0) own else cover.fileId,
                     modifier = Modifier.fillMaxSize(),
-                    targetPx = 900
+                    targetPx = 1280
                 )
             }
-            // Shade behind the title, then a short fade into the page.
+            // Soft shade from the top and from the bottom, in the theme's own colour.
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.6f),
-                        0.45f to Color.Black.copy(alpha = 0f),
-                        1f to Color.Black.copy(alpha = 0.55f)
+                        0f to look.bg.copy(alpha = 0.92f),
+                        0.35f to look.bg.copy(alpha = 0.6f),
+                        0.55f to look.bg.copy(alpha = 0f),
+                        0.64f to look.bg.copy(alpha = 0f),
+                        0.82f to look.bg.copy(alpha = 0.75f),
+                        1f to look.bg
                     )
                 )
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .background(Brush.verticalGradient(listOf(look.bg.copy(alpha = 0f), look.bg)))
             )
             Crossfade(
                 targetState = group,
@@ -164,13 +161,13 @@ fun HeroSection(group: SeriesGroup?) {
                 ) {
                     Text(
                         groupSubtitle(g),
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = look.text.copy(alpha = 0.85f),
                         fontSize = 13.sp
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
                         g.title,
-                        color = Color.White,
+                        color = look.text,
                         fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
