@@ -78,6 +78,7 @@ object GroupSelection {
 // Reads everything the admin saved in the public config channel. All of it is plain text messages:
 //   group:   {"type":"series","sid":"abc","title":"Name","kind":"movie","eps":[1,2,3]}  ("deleted":true removes it)
 //   cover:   photo message with caption {"type":"cover","sid":"abc"}
+//   hero:    photo message with caption {"type":"hero","sid":"abc"}  (text with "clear":true removes it)
 //   home:    {"type":"home","featured":["abc","def"],"latest":[11,22,33]}
 //   badge:   {"type":"badge","id":11,"s":1,"e":6}  ("clear":true removes it)
 // Messages arrive newest first, so the first value seen for a field wins.
@@ -90,6 +91,10 @@ object SeriesRepository {
 
     private val _badges = MutableStateFlow<Map<Long, EpisodeBadge>>(emptyMap())
     val badges: StateFlow<Map<Long, EpisodeBadge>> = _badges.asStateFlow()
+
+    /** The admin's own hero photo of a group: group id to photo file id. */
+    private val _heroes = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val heroes: StateFlow<Map<String, Int>> = _heroes.asStateFlow()
 
     private class Acc {
         var seen = false
@@ -106,6 +111,8 @@ object SeriesRepository {
         var latest: List<Long>? = null
         val badges = HashMap<Long, EpisodeBadge?>()
         val qualities = HashMap<Long, List<QualityVariant>>()
+        // 0 means the photo was removed.
+        val heroes = HashMap<String, Int>()
     }
 
     fun refresh(onDone: (Boolean) -> Unit = {}) {
@@ -181,6 +188,7 @@ object SeriesRepository {
             }
         }
         _badges.value = map
+        _heroes.value = c.heroes.filterValues { it != 0 }
     }
 
     private fun collectPage(chatId: Long, fromMessageId: Long, c: Collected, onDone: (Boolean) -> Unit) {
@@ -285,6 +293,16 @@ object SeriesRepository {
 
             val sid = obj.optString("sid", "")
             if (sid.isEmpty()) return
+            if (type == "hero") {
+                if (!c.heroes.containsKey(sid)) {
+                    if (obj.optBoolean("clear", false)) {
+                        c.heroes[sid] = 0
+                    } else if (photoId != 0) {
+                        c.heroes[sid] = photoId
+                    }
+                }
+                return
+            }
             if (type == "series" && content is TdApi.MessageText) {
                 val a = c.groups.getOrPut(sid) { Acc() }
                 if (!a.seen) {
