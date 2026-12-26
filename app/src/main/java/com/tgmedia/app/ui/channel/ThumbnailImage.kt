@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.channel
 
+import com.tgmedia.app.ui.theme.LocalAppLook
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -58,7 +59,7 @@ fun ThumbnailImage(
     Box(
         modifier = modifier
             .size(64.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(LocalAppLook.current.scaled(8.dp)))
             .background(MaterialTheme.colorScheme.surfaceVariant)
     ) {
         val shown = bitmap ?: preview
