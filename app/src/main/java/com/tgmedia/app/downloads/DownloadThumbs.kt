@@ -49,7 +49,7 @@ object DownloadThumbs {
             return false
         }
         // The admin's own picture wins over Telegram's.
-        val custom = ConfigRepository.overrides.value[entry.messageId]?.thumbnailFileId ?: 0
+        val custom = ConfigRepository.overrides.value[entry.videoId]?.thumbnailFileId ?: 0
         val id = if (custom != 0) custom else item.thumbnailFileId
         if (id == 0) return false
         val file = ask(TdApi.DownloadFile(id, 2, 0, 0, true)) as? TdApi.File ?: return false
