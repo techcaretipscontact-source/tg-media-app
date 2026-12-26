@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.downloads
 
+import com.tgmedia.app.ui.theme.LocalAppLook
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,7 +37,7 @@ fun SavedThumb(entry: DownloadEntry?) {
     Box(
         modifier = Modifier
             .size(width = 64.dp, height = 48.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(LocalAppLook.current.scaled(8.dp)))
             .background(MaterialTheme.colorScheme.surfaceVariant)
     ) {
         bitmap?.let {
