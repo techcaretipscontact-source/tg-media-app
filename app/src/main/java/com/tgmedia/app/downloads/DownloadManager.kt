@@ -15,6 +15,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.StatFs
 import androidx.room.Room
+import com.tgmedia.app.series.QualityStore
 import com.tgmedia.app.series.SeriesGroup
 import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.telegram.ChannelRepository
@@ -66,15 +67,22 @@ data class DownloadEntry(
     // user has to save the episode again to resume or play it.
     val needsRedownload: Boolean = false,
     // Phase 3: why a Failed download failed, shown on the card instead of a frozen progress bar.
-    val failReason: String? = null
+    val failReason: String? = null,
+    // The post that was downloaded is messageId. For a quality copy, mainId is the main video.
+    val mainId: Long = 0L,
+    val quality: String? = null
 ) {
+    /** The video this download is, whatever its quality: used for name, number, group and resume. */
+    val videoId: Long
+        get() = if (mainId != 0L) mainId else messageId
+
     val progress: Float
         get() = if (sizeBytes > 0L) (downloadedBytes.toFloat() / sizeBytes.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
 /** A video that has been saved, shaped like a channel item so the normal player can open it. */
 fun DownloadEntry.toMediaItem(): MediaItem = MediaItem(
-    messageId = messageId,
+    messageId = videoId,
     isVideo = true,
     caption = title,
     date = 0,
@@ -91,7 +99,7 @@ fun DownloadEntry.toMediaItem(): MediaItem = MediaItem(
 
 /** Key and title of the group a downloaded video belongs to. Single videos get their own key. */
 fun groupKeyFor(e: DownloadEntry, series: List<SeriesGroup>): Pair<String, String> {
-    val live = if (e.messageId != 0L) series.firstOrNull { it.episodeIds.contains(e.messageId) } else null
+    val live = if (e.videoId != 0L) series.firstOrNull { it.episodeIds.contains(e.videoId) } else null
     return when {
         live != null -> Pair("g_" + live.id, live.title)
         e.groupId != null -> Pair("g_" + e.groupId, e.groupTitle ?: "Group")
@@ -107,7 +115,7 @@ fun groupEntries(key: String, entries: List<DownloadEntry>, series: List<SeriesG
     // and only as a last resort, the order the episodes were posted in (ascending messageId), so a
     // tie never falls back to an arbitrary order.
     fun rank(r: DownloadEntry): Int {
-        val liveIndex = group?.episodeIds?.indexOf(r.messageId) ?: -1
+        val liveIndex = group?.episodeIds?.indexOf(r.videoId) ?: -1
         if (liveIndex >= 0) return liveIndex
         if (r.episodeOrder >= 0) return r.episodeOrder
         return Int.MAX_VALUE
@@ -144,7 +152,9 @@ private fun DownloadEntity.toDownloadEntry(): DownloadEntry = DownloadEntry(
     localPath = localPath,
     thumbLocalPath = thumbLocalPath,
     needsRedownload = needsRedownload,
-    failReason = failReason
+    failReason = failReason,
+    mainId = mainId,
+    quality = quality
 )
 
 private fun DownloadEntry.toEntity(): DownloadEntity = DownloadEntity(
@@ -164,7 +174,9 @@ private fun DownloadEntry.toEntity(): DownloadEntity = DownloadEntity(
     localPath = localPath,
     thumbLocalPath = thumbLocalPath,
     needsRedownload = needsRedownload,
-    failReason = failReason
+    failReason = failReason,
+    mainId = mainId,
+    quality = quality
 )
 
 /**
@@ -236,7 +248,7 @@ object DownloadManager {
         prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         _wifiOnly.value = prefs?.getBoolean("wifiOnly", false) ?: false
         db = Room.databaseBuilder(app, TgDatabase::class.java, "tg_media_downloads.db")
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .build()
         dao = db.downloadDao()
         scope.launch {
@@ -675,7 +687,16 @@ object DownloadManager {
         if (!known.canBeSaved) return EnqueueResult.Unavailable
         val messageId = known.messageId
         if (messageId == 0L) return EnqueueResult.Unavailable
-        val existing = _entries.value.firstOrNull { it.messageId == messageId }
+        val mainId = QualityStore.mainOf(messageId)
+        var existing = _entries.value.firstOrNull { it.videoId == mainId }
+        // An unfinished download in another quality gives way to the one picked now.
+        if (existing != null && existing.messageId != messageId && existing.state != DownloadState.Done &&
+            existing.state != DownloadState.Running && existing.state != DownloadState.Queued
+        ) {
+            val old = existing.messageId
+            removeWhere { it.messageId == old }
+            existing = null
+        }
         if (existing != null) {
             return when (existing.state) {
                 DownloadState.Done -> EnqueueResult.AlreadyDownloaded
@@ -690,7 +711,7 @@ object DownloadManager {
         if (neededBytes > 0L && freeBytes() < neededBytes + SPACE_MARGIN_BYTES) {
             return EnqueueResult.NotEnoughSpace
         }
-        val group = SeriesRepository.series.value.firstOrNull { it.episodeIds.contains(messageId) }
+        val group = SeriesRepository.series.value.firstOrNull { it.episodeIds.contains(mainId) }
         val nextState = DownloadState.Queued
         val entry = DownloadEntry(
             messageId = messageId,
@@ -700,13 +721,15 @@ object DownloadManager {
             title = title.ifBlank { "Video" },
             groupId = group?.id,
             groupTitle = group?.title,
-            episodeOrder = group?.episodeIds?.indexOf(messageId) ?: -1,
+            episodeOrder = group?.episodeIds?.indexOf(mainId) ?: -1,
             sizeBytes = neededBytes,
             durationSec = known.durationSec,
             thumbFileId = known.thumbnailFileId,
             state = nextState,
             downloadedBytes = 0L,
-            needsRedownload = false
+            needsRedownload = false,
+            mainId = mainId,
+            quality = QualityStore.labelOf(messageId)
         )
         rememberGroup(entry)
         persist(entry)
