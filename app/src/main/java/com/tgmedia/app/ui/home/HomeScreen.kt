@@ -327,7 +327,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = 60.dp)
-                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(LocalAppLook.current.scaled(10.dp)))
                     .padding(horizontal = 10.dp, vertical = 2.dp)
             )
         }
@@ -368,7 +368,7 @@ private fun HomeTopBar(
     val look = LocalAppLook.current
     val liquid = liquidGlassActive()
     // White text sits on these, so every theme gets a tint that keeps it readable.
-    val tint = when (look.settings.mode) {
+    val tint = if (look.settings.lite && !look.solid) Color.Transparent else when (look.settings.mode) {
         ThemeMode.Light -> Color.Black.copy(alpha = 0.42f)
         ThemeMode.Dark -> Color.Black.copy(alpha = 0.28f)
         ThemeMode.Amoled -> Color(0xFF26262B).copy(alpha = 0.55f)
