@@ -27,9 +27,11 @@ import com.tgmedia.app.ui.components.TelegramImageLoader
 @Composable
 fun SavedThumb(entry: DownloadEntry?) {
     val path = entry?.let { DownloadThumbs.ownPath(it) }
-    var bitmap by remember(path) { mutableStateOf<Bitmap?>(null) }
+    var bitmap by remember(path) { mutableStateOf(path?.let { TelegramImageLoader.cached(it) }) }
     LaunchedEffect(path) {
-        if (path != null) bitmap = TelegramImageLoader.decodeLocalFile(path, 240)
+        if (path != null && bitmap == null) {
+            bitmap = TelegramImageLoader.decodeLocalFile(path, 240)?.also { TelegramImageLoader.cachePut(path, it) }
+        }
     }
     Box(
         modifier = Modifier
