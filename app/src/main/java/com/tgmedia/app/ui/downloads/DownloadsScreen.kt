@@ -489,7 +489,7 @@ private fun ActiveCard(entry: DownloadEntry, onRequestCancel: () -> Unit) {
                     val badges by SeriesRepository.badges.collectAsState()
                     Text(
                         (entry.groupTitle?.let { it + " · " } ?: "") +
-                            entry.displayName(badges[entry.messageId], null),
+                            entry.displayName(badges[entry.videoId], null),
                         color = look.text,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
