@@ -112,11 +112,10 @@ fun groupSubtitle(group: SeriesGroup): String {
 
 /** Big banner at the top. It cross-fades when the active featured card changes. */
 @Composable
-fun HeroSection(group: SeriesGroup?, categories: @Composable (Color) -> Unit) {
+fun HeroSection(group: SeriesGroup?) {
     val look = LocalAppLook.current
-    val height = if (group != null) 340.dp else 130.dp
 
-    Box(modifier = Modifier.fillMaxWidth().height(height)) {
+    Box(modifier = Modifier.fillMaxWidth().height(if (group != null) HERO_HEIGHT else 0.dp)) {
         if (group != null) {
             Crossfade(
                 targetState = group,
@@ -144,20 +143,9 @@ fun HeroSection(group: SeriesGroup?, categories: @Composable (Color) -> Unit) {
             )
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(120.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.5f), Color.Black.copy(alpha = 0f))
-                        )
-                    )
-            )
-            Box(
-                modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(60.dp)
+                    .height(40.dp)
                     .background(Brush.verticalGradient(listOf(look.bg.copy(alpha = 0f), look.bg)))
             )
             Crossfade(
@@ -169,7 +157,7 @@ fun HeroSection(group: SeriesGroup?, categories: @Composable (Color) -> Unit) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 24.dp, end = 24.dp, bottom = 64.dp),
+                        .padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
                     verticalArrangement = Arrangement.Bottom,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -182,7 +170,7 @@ fun HeroSection(group: SeriesGroup?, categories: @Composable (Color) -> Unit) {
                     Text(
                         g.title,
                         color = Color.White,
-                        fontSize = 36.sp,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                         maxLines = nameLines(2),
@@ -191,24 +179,34 @@ fun HeroSection(group: SeriesGroup?, categories: @Composable (Color) -> Unit) {
                 }
             }
         }
-        Box(modifier = Modifier.align(Alignment.TopStart).padding(top = 72.dp)) {
-            categories(if (group != null) Color.White else look.text)
-        }
     }
 }
 
+val HERO_HEIGHT = 190.dp
+
+/** Where the category bar sits (just below Search) and how much room the list leaves above itself. */
+val CATEGORY_BAR_TOP = 74.dp
+val HOME_HEADER_HEIGHT = 122.dp
+
+/** Stays in place while the page scrolls under it. Its colours follow the theme. */
 @Composable
-fun CategoryRow(names: List<String>, selected: Int, color: Color, onSelect: (Int) -> Unit) {
+fun CategoryRow(names: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+    val look = LocalAppLook.current
     Row(
-        modifier = Modifier.padding(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .padding(horizontal = 16.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(look.radius))
+            .background(look.bg.copy(alpha = 0.82f))
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
         names.forEachIndexed { index, name ->
             val isSelected = index == selected
             Text(
                 text = name,
-                color = color.copy(alpha = if (isSelected) 1f else 0.65f),
+                color = look.text.copy(alpha = if (isSelected) 1f else 0.65f),
                 fontSize = 15.sp,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                 modifier = Modifier
@@ -287,37 +285,37 @@ private fun FeaturedCard(
     Row(
         modifier = modifier
             .glassPressable(look.radius, TouchKind.Tile, onClick = onOpen)
-            .padding(12.dp),
+            .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         PosterImage(
             miniThumbnail = cover.mini,
             fileId = cover.fileId,
-            modifier = Modifier.size(width = 56.dp, height = 78.dp),
+            modifier = Modifier.size(width = 44.dp, height = 62.dp),
             targetPx = 300,
             corner = LocalAppLook.current.scaled(10.dp)
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 group.title,
                 color = look.text,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = nameLines(2),
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(4.dp))
-            Text(groupSubtitle(group), color = look.textSecondary, fontSize = 12.sp, maxLines = 1)
+            Text(groupSubtitle(group), color = look.textSecondary, fontSize = 11.sp, maxLines = 1)
         }
         Spacer(Modifier.width(8.dp))
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(36.dp)
                 .pressable(onClick = onPlay)
                 .clip(CircleShape)
                 .background(look.accent)
-                .glassGloss(22.dp),
+                .glassGloss(18.dp),
             contentAlignment = Alignment.Center
         ) {
             Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = look.onAccent)
@@ -332,7 +330,7 @@ fun LatestRow(entries: List<LatestEntry>, onClick: (LatestEntry) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         itemsIndexed(entries, key = { _, e -> e.item.messageId }) { _, entry ->
-            LatestCard(entry, Modifier.fillParentMaxWidth(0.62f)) { onClick(entry) }
+            LatestCard(entry, Modifier.fillParentMaxWidth(0.50f)) { onClick(entry) }
         }
     }
 }
@@ -351,7 +349,7 @@ private fun LatestCard(entry: LatestEntry, modifier: Modifier, onClick: () -> Un
             .glassPressable(look.radius, TouchKind.Tile, onClick = onClick)
             .padding(8.dp)
     ) {
-        Box(modifier = Modifier.fillMaxWidth().height(112.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().height(90.dp)) {
             PosterImage(
                 miniThumbnail = if (custom != 0) null else entry.item.miniThumbnail,
                 fileId = if (custom != 0) custom else entry.item.thumbnailFileId,
@@ -372,11 +370,11 @@ private fun LatestCard(entry: LatestEntry, modifier: Modifier, onClick: () -> Un
                 }
             }
         }
-        Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp)) {
             Text(
                 entry.group.title,
                 color = look.text,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = nameLines(1),
                 overflow = TextOverflow.Ellipsis
@@ -384,7 +382,7 @@ private fun LatestCard(entry: LatestEntry, modifier: Modifier, onClick: () -> Un
             Text(
                 episodeTitle.ifBlank { "Episode " + (entry.index + 1) },
                 color = look.textSecondary,
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 maxLines = nameLines(1),
                 overflow = TextOverflow.Ellipsis
             )
