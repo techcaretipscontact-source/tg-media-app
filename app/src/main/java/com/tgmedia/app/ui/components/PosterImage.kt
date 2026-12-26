@@ -88,7 +88,6 @@ fun Modifier.pressableTile(enabled: Boolean = true, onClick: () -> Unit): Modifi
     this.touchFeel(
         surface = Modifier,
         kind = TouchKind.Tile,
-        glowKey = null,
         enabled = enabled,
         tap = onClick
     )
