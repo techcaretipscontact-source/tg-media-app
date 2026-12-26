@@ -196,7 +196,7 @@ private fun DownloadEntry.toEntity(): DownloadEntity = DownloadEntity(
  */
 object DownloadManager {
     private const val PREFS = "tg_downloads"
-    private const val MAX_ACTIVE = 2
+    private const val MAX_ACTIVE = 1
     // Phase 3: leave this much free space beyond a new download's own size before allowing it.
     private const val SPACE_MARGIN_BYTES = 100L * 1024 * 1024
 
