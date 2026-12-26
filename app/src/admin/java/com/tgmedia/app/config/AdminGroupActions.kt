@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -69,6 +71,7 @@ fun AdminGroupBar() {
     val active by GroupSelection.active.collectAsState()
     val selected by GroupSelection.selected.collectAsState()
     var dialog by remember { mutableStateOf(false) }
+    var qualities by remember { mutableStateOf<Long?>(null) }
     if (!isAdmin || !active) return
 
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
@@ -84,15 +87,19 @@ fun AdminGroupBar() {
             val context = LocalContext.current
             val linked = selected.size == 1 && com.tgmedia.app.series.QualityStore.sets.containsKey(selected[0])
             TextButton(
-                onClick = { QualityAdmin.link(context, selected) },
+                onClick = { if (linked) qualities = selected[0] else QualityAdmin.link(context, selected) },
                 enabled = selected.size > 1 || linked
             ) {
-                Text(if (linked) "Unlink" else "Quality")
+                Text(if (linked) "Qualities" else "Quality")
             }
             Button(onClick = { dialog = true }, enabled = selected.isNotEmpty()) {
                 Text("Create group")
             }
         }
+    }
+    val editing = qualities
+    if (editing != null) {
+        QualityDialog(main = editing, onDismiss = { qualities = null })
     }
     if (dialog) {
         GroupDialog(
@@ -383,50 +390,111 @@ object SeriesAdmin {
     }
 }
 
+/** Rename qualities, take one out, or unlink them all. */
+@Composable
+private fun QualityDialog(main: Long, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var list by remember(main) { mutableStateOf(com.tgmedia.app.series.QualityStore.sets[main].orEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Qualities") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                list.forEach { v ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = v.label,
+                            onValueChange = { new ->
+                                list = list.map { if (it.messageId == v.messageId) it.copy(label = new) else it }
+                            },
+                            label = { Text(if (v.messageId == main) "Main video" else "Copy") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (v.messageId != main) {
+                            TextButton(onClick = { list = list.filter { it.messageId != v.messageId } }) {
+                                Text("Remove")
+                            }
+                        }
+                    }
+                }
+                TextButton(onClick = {
+                    QualityAdmin.save(context, main, emptyList())
+                    onDismiss()
+                }) {
+                    Text("Unlink all", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (QualityAdmin.save(context, main, list)) onDismiss()
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
 /** Links posts of one video as its qualities. The first selected post is the main video. */
 object QualityAdmin {
-    fun link(context: android.content.Context, ids: List<Long>) {
-        fun toast(text: String) {
-            MainScope().launch {
-                android.widget.Toast.makeText(context.applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
-            }
+    private fun toast(context: android.content.Context, text: String) {
+        MainScope().launch {
+            android.widget.Toast.makeText(context.applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
         }
+    }
+
+    /** Makes a new set, or adds the other selected videos to the first one's set. */
+    fun link(context: android.content.Context, ids: List<Long>) {
         val main = ids.first()
-        if (ids.size == 1) {
-            save(main, emptyList(), ::toast)
+        val store = com.tgmedia.app.series.QualityStore
+        if (ids.drop(1).any { store.sets.containsKey(it) }) {
+            toast(context, "A later selection already has qualities. Select it first, or unlink it.")
             return
         }
+        val old = store.sets[main].orEmpty()
+        val wanted = ids.filter { id -> old.none { it.messageId == id } }
+        if (wanted.isEmpty()) return
         val chatId = com.tgmedia.app.telegram.ChannelRepository.currentChatId()
-        com.tgmedia.app.telegram.TelegramAuth.request(TdApi.GetMessages(chatId, ids.toLongArray())) { r ->
+        com.tgmedia.app.telegram.TelegramAuth.request(TdApi.GetMessages(chatId, wanted.toLongArray())) { r ->
             val found = (r as? TdApi.Messages)?.messages?.mapNotNull { m ->
                 val video = (m?.content as? TdApi.MessageVideo)?.video ?: return@mapNotNull null
                 // The shorter side names the quality, so portrait videos work too.
-                com.tgmedia.app.series.QualityVariant(m.id, minOf(video.width, video.height).toString() + "p")
+                val side = minOf(video.width, video.height)
+                com.tgmedia.app.series.QualityVariant(m.id, side.toString() + "p", side)
             } ?: emptyList()
-            when {
-                found.size != ids.size -> toast("Select videos only, then try again.")
-                found.map { it.label }.toSet().size != found.size ->
-                    toast("Two videos have the same resolution: " + found.joinToString { it.label })
-                else -> save(main, found, ::toast)
+            if (found.size != wanted.size) {
+                toast(context, "Select videos only, then try again.")
+            } else {
+                save(context, main, old + found)
             }
         }
     }
 
-    private fun save(main: Long, list: List<com.tgmedia.app.series.QualityVariant>, toast: (String) -> Unit) {
+    /** False when the names are not usable, so nothing was sent. */
+    fun save(context: android.content.Context, main: Long, list: List<com.tgmedia.app.series.QualityVariant>): Boolean {
+        val clean = list.map { it.copy(label = it.label.trim()) }
+        if (clean.any { it.label.isEmpty() } || clean.map { it.label }.toSet().size != clean.size) {
+            toast(context, "Every quality needs its own name: " + clean.joinToString { it.label })
+            return false
+        }
         val arr = JSONArray()
-        list.forEach { arr.put(JSONObject().put("id", it.messageId).put("q", it.label)) }
+        clean.forEach { arr.put(JSONObject().put("id", it.messageId).put("q", it.label).put("h", it.height)) }
         val json = JSONObject().put("type", "quality").put("id", main).put("v", arr)
         SeriesAdmin.sendText(json.toString()) { ok, err ->
             MainScope().launch {
                 if (ok) {
-                    com.tgmedia.app.series.QualityStore.put(main, list)
+                    com.tgmedia.app.series.QualityStore.put(main, clean)
                     GroupSelection.cancel()
                     SeriesAdmin.refreshLater()
-                    toast(if (list.isEmpty()) "Unlinked" else "Saved: " + list.joinToString { it.label })
+                    toast(context, if (clean.size < 2) "Unlinked" else "Saved: " + clean.joinToString { it.label })
                 } else {
-                    toast(err ?: "Failed to save.")
+                    toast(context, err ?: "Failed to save.")
                 }
             }
         }
+        return true
     }
 }
