@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.home
 
+import com.tgmedia.app.ui.nameLines
 import com.tgmedia.app.ui.components.glassGloss
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -184,7 +185,7 @@ fun HeroSection(group: SeriesGroup?, categories: @Composable (Color) -> Unit) {
                         fontSize = 36.sp,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
-                        maxLines = 2,
+                        maxLines = nameLines(2),
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -303,7 +304,7 @@ private fun FeaturedCard(
                 color = look.text,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
-                maxLines = 2,
+                maxLines = nameLines(2),
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(4.dp))
@@ -377,14 +378,14 @@ private fun LatestCard(entry: LatestEntry, modifier: Modifier, onClick: () -> Un
                 color = look.text,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
+                maxLines = nameLines(1),
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 episodeTitle.ifBlank { "Episode " + (entry.index + 1) },
                 color = look.textSecondary,
                 fontSize = 12.sp,
-                maxLines = 1,
+                maxLines = nameLines(1),
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -420,7 +421,7 @@ private fun PosterCard(group: SeriesGroup, onClick: () -> Unit) {
             group.title,
             color = look.text,
             fontSize = 12.sp,
-            maxLines = 2,
+            maxLines = nameLines(2),
             overflow = TextOverflow.Ellipsis
         )
     }
