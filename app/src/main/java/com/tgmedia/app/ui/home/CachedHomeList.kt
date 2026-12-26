@@ -42,30 +42,20 @@ fun CachedHomeList(home: CachedHome?, onTap: () -> Unit, modifier: Modifier = Mo
     LazyColumn(modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp)) {
         item {
             val hero = home?.featured?.firstOrNull()
-            Box(modifier = Modifier.fillMaxWidth().height(if (hero != null) 340.dp else 130.dp)) {
-                Row(modifier = Modifier.padding(start = 20.dp, top = 72.dp)) {
-                    listOf("All", "Series", "Movies", "FanDub").forEach { name ->
-                        Text(
-                            name,
-                            color = look.text,
-                            fontSize = 15.sp,
-                            modifier = Modifier.pressable(onClick = onTap)
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                        )
-                    }
-                }
+            Spacer(Modifier.height(HOME_HEADER_HEIGHT))
+            Box(modifier = Modifier.fillMaxWidth().height(if (hero != null) HERO_HEIGHT else 0.dp)) {
                 if (hero != null) {
                     Column(
                         modifier = Modifier.align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .padding(start = 24.dp, end = 24.dp, bottom = 64.dp),
+                            .padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(hero.subtitle, color = look.textSecondary, fontSize = 13.sp)
                         Text(
                             hero.title,
                             color = look.text,
-                            fontSize = 36.sp,
+                            fontSize = 26.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
                             maxLines = 2,
@@ -86,14 +76,14 @@ fun CachedHomeList(home: CachedHome?, onTap: () -> Unit, modifier: Modifier = Mo
                         Row(
                             modifier = Modifier.fillParentMaxWidth(0.76f)
                                 .glassPressable(look.radius, TouchKind.Tile, onClick = onTap)
-                                .padding(12.dp),
+                                .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            EmptyPicture(Modifier.size(width = 56.dp, height = 78.dp), 10.dp)
-                            Spacer(Modifier.width(12.dp))
+                            EmptyPicture(Modifier.size(width = 44.dp, height = 62.dp), 10.dp)
+                            Spacer(Modifier.width(10.dp))
                             Column {
-                                CardTitle(c.title, 15)
-                                Text(c.subtitle, color = look.textSecondary, fontSize = 12.sp, maxLines = 1)
+                                CardTitle(c.title, 14)
+                                Text(c.subtitle, color = look.textSecondary, fontSize = 11.sp, maxLines = 1)
                             }
                         }
                     }
@@ -109,11 +99,11 @@ fun CachedHomeList(home: CachedHome?, onTap: () -> Unit, modifier: Modifier = Mo
                 ) {
                     items(home.latest) { c ->
                         Column(
-                            modifier = Modifier.fillParentMaxWidth(0.62f)
+                            modifier = Modifier.fillParentMaxWidth(0.50f)
                                 .glassPressable(look.radius, TouchKind.Tile, onClick = onTap)
                                 .padding(8.dp)
                         ) {
-                            Box(modifier = Modifier.fillMaxWidth().height(112.dp)) {
+                            Box(modifier = Modifier.fillMaxWidth().height(90.dp)) {
                                 EmptyPicture(Modifier.fillMaxSize(), 12.dp)
                                 Text(
                                     c.badge,
@@ -122,12 +112,12 @@ fun CachedHomeList(home: CachedHome?, onTap: () -> Unit, modifier: Modifier = Mo
                                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
                                 )
                             }
-                            Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) {
-                                CardTitle(c.title, 14)
+                            Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp)) {
+                                CardTitle(c.title, 13)
                                 Text(
                                     c.subtitle,
                                     color = look.textSecondary,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
