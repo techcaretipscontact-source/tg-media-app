@@ -74,7 +74,7 @@ data class DownloadEntry(
 ) {
     /** The video this download is, whatever its quality: used for name, number, group and resume. */
     val videoId: Long
-        get() = if (mainId != 0L) mainId else messageId
+        get() = if (mainId != 0L && mainId != messageId) mainId else QualityStore.mainOf(messageId)
 
     val progress: Float
         get() = if (sizeBytes > 0L) (downloadedBytes.toFloat() / sizeBytes.toFloat()).coerceIn(0f, 1f) else 0f
@@ -688,7 +688,9 @@ object DownloadManager {
         val messageId = known.messageId
         if (messageId == 0L) return EnqueueResult.Unavailable
         val mainId = QualityStore.mainOf(messageId)
-        var existing = _entries.value.firstOrNull { it.videoId == mainId }
+        // The same post first, so an unlinked copy never overwrites its own saved row.
+        var existing = _entries.value.firstOrNull { it.messageId == messageId }
+            ?: _entries.value.firstOrNull { it.videoId == mainId }
         // An unfinished download in another quality gives way to the one picked now.
         if (existing != null && existing.messageId != messageId && existing.state != DownloadState.Done &&
             existing.state != DownloadState.Running && existing.state != DownloadState.Queued
