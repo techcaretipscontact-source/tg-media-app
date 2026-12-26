@@ -406,8 +406,10 @@ object DownloadManager {
     private fun persist(entry: DownloadEntry) {
         val current = _entries.value
         val idx = current.indexOfFirst { it.messageId == entry.messageId }
+        val oldState = current.getOrNull(idx)?.state
         _entries.value = if (idx >= 0) current.toMutableList().also { it[idx] = entry } else current + entry
-        syncForegroundService()
+        // Only a new state can start or stop the service. It watches the progress by itself.
+        if (oldState != entry.state) syncForegroundService()
         writes.trySend { dao.upsert(entry.toEntity()) }
     }
 
@@ -573,10 +575,10 @@ object DownloadManager {
         // A late progress message must not undo a finished download.
         if (!done && entry.state == DownloadState.Done) return
         if (!done) {
-            // fix1: throttle progress writes to at most one every 300ms per file
+            // fix1: throttle progress writes to at most one every 700ms per file
             val now = System.currentTimeMillis()
             val last = lastProgressMs[file.id] ?: 0L
-            if (now - last < 300L) return
+            if (now - last < 700L) return
             lastProgressMs[file.id] = now
         } else {
             lastProgressMs.remove(file.id)
