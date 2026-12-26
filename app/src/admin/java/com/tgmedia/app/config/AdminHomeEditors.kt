@@ -404,7 +404,7 @@ private fun GroupEditorRow(
                 fileId = cover.fileId,
                 modifier = Modifier.size(width = 44.dp, height = 62.dp),
                 targetPx = 240,
-                corner = 8.dp
+                corner = LocalAppLook.current.scaled(8.dp)
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -441,7 +441,7 @@ private fun GroupAddRow(group: SeriesGroup, canAdd: Boolean, onAdd: () -> Unit) 
                 fileId = cover.fileId,
                 modifier = Modifier.size(width = 44.dp, height = 62.dp),
                 targetPx = 240,
-                corner = 8.dp
+                corner = LocalAppLook.current.scaled(8.dp)
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
