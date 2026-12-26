@@ -224,14 +224,18 @@ fun HomeScreen(
     val listState = rememberLazyListState()
     val heroPhotos by SeriesRepository.heroes.collectAsState()
     val overHero = !showCached && state is ChannelState.Ready && heroGroup != null
-    val fadeDistance = with(LocalDensity.current) { (HERO_HEIGHT - topInset - HOME_HEADER_HEIGHT).toPx() }
+    val headerPx = with(LocalDensity.current) { (topInset + HOME_HEADER_HEIGHT).toPx() }
     // 0 while the picture is behind the header, 1 once the page has scrolled past it.
-    val scrolled by remember(overHero, fadeDistance) {
+    val scrolled by remember(overHero, headerPx) {
         derivedStateOf {
             when {
                 !overHero -> 1f
                 listState.firstVisibleItemIndex > 0 -> 1f
-                else -> (listState.firstVisibleItemScrollOffset / fadeDistance).coerceIn(0f, 1f)
+                else -> {
+                    // The hero is the first item, and its height follows its picture.
+                    val hero = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 0
+                    (listState.firstVisibleItemScrollOffset / (hero - headerPx).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                }
             }
         }
     }
