@@ -1,5 +1,6 @@
 package com.tgmedia.app.config
 
+import com.tgmedia.app.ui.nameLines
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -412,7 +413,7 @@ private fun GroupEditorRow(
                     color = look.text,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 2,
+                    maxLines = nameLines(2),
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(groupSubtitle(group), color = look.textSecondary, fontSize = 12.sp, maxLines = 1)
@@ -449,7 +450,7 @@ private fun GroupAddRow(group: SeriesGroup, canAdd: Boolean, onAdd: () -> Unit) 
                     color = look.text,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 2,
+                    maxLines = nameLines(2),
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(groupSubtitle(group), color = look.textSecondary, fontSize = 12.sp, maxLines = 1)
@@ -674,7 +675,7 @@ private fun LatestEditorRow(
                     color = look.text,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = nameLines(1),
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
@@ -722,7 +723,7 @@ private fun PickEpisodeRow(
                     item.caption.ifBlank { "Episode " + (index + 1) },
                     color = look.text,
                     fontSize = 14.sp,
-                    maxLines = 2,
+                    maxLines = nameLines(2),
                     overflow = TextOverflow.Ellipsis
                 )
             }
