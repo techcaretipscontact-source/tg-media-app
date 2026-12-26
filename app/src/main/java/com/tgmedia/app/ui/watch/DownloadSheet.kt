@@ -10,6 +10,11 @@ import com.tgmedia.app.downloads.episodeName
 import com.tgmedia.app.network.NetworkStatus
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withTimeoutOrNull
 import com.tgmedia.app.ui.components.glassGloss
 import androidx.compose.foundation.background
@@ -145,7 +150,12 @@ fun DownloadSheet(
         }
     }
 
-    val entries by DownloadManager.entries.collectAsState()
+    // Only which video is in which state, so download progress does not redraw this list.
+    val states by remember {
+        DownloadManager.entries
+            .map { list -> list.associate { it.videoId to it.state } }
+            .distinctUntilChanged()
+    }.collectAsState(initial = DownloadManager.entries.value.associate { it.videoId to it.state })
     val badges by SeriesRepository.badges.collectAsState()
     // Keyed by messageId; only rows that are RowStatus.Selectable ever get an entry here.
     val selected = remember(episodeIds) { mutableStateMapOf<Long, Boolean>() }
@@ -212,12 +222,12 @@ fun DownloadSheet(
             val variant = QualityStore.closest(options, current?.height ?: pickedHeight)
             val item = variant?.let { byId[it.messageId] } ?: main
             val number = numberOf.getValue(id)
-            val existing = entries.firstOrNull { it.videoId == id }
+            val existing = states[id]
             val status = when {
                 !item.canBeSaved -> RowStatus.NotSaveable("Not available to save")
-                existing != null && existing.state == DownloadState.Done -> RowStatus.AlreadyHandled("Downloaded")
-                existing != null && existing.state == DownloadState.Running -> RowStatus.AlreadyHandled("Downloading")
-                existing != null && existing.state == DownloadState.Queued -> RowStatus.AlreadyHandled("Queued")
+                existing == DownloadState.Done -> RowStatus.AlreadyHandled("Downloaded")
+                existing == DownloadState.Running -> RowStatus.AlreadyHandled("Downloading")
+                existing == DownloadState.Queued -> RowStatus.AlreadyHandled("Queued")
                 else -> RowStatus.Selectable
             }
             val label = badges[id]?.label() ?: "EP $number"
@@ -314,8 +324,12 @@ fun DownloadSheet(
                         .background(if (canDownload) look.accent else look.text.copy(alpha = 0.12f))
                         .glassGloss(999.dp)
                         .clickable(enabled = canDownload) {
+                            onDismiss()
+                            // In small steps, so a long list does not stop the screen.
+                            MainScope().launch {
                             val batch = mutableSetOf<Long>()
-                            for (row in selectedRows) {
+                            selectedRows.forEachIndexed { index, row ->
+                                if (index % 5 == 4) yield()
                                 val result = DownloadManager.enqueue(
                                     row.item.videoFileId,
                                     row.item.sizeBytes,
@@ -334,7 +348,7 @@ fun DownloadSheet(
                             if (batch.isNotEmpty()) {
                                 onDownloadStarted(batch)
                             }
-                            onDismiss()
+                            }
                         }
                         .padding(horizontal = 20.dp, vertical = 12.dp)
                 ) {
