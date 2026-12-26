@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.downloads
 
+import com.tgmedia.app.ui.nameLines
 import com.tgmedia.app.config.ConfigRepository
 import com.tgmedia.app.downloads.displayName
 import androidx.compose.foundation.background
@@ -133,7 +134,7 @@ private fun EpisodeRow(entry: DownloadEntry, name: String, onDelete: () -> Unit,
                 color = look.text,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                maxLines = 2,
+                maxLines = nameLines(2),
                 overflow = TextOverflow.Ellipsis
             )
             if (entry.sizeBytes > 0L) {
