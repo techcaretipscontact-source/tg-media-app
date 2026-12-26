@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.channel
 
+import com.tgmedia.app.ui.nameLines
 import com.tgmedia.app.ui.theme.LocalAppLook
 import com.tgmedia.app.ui.components.glassSurface
 import androidx.compose.foundation.clickable
@@ -300,7 +301,7 @@ private fun MediaRow(
                 Text(kind, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 if (displayTitle.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
-                    Text(displayTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(displayTitle, maxLines = nameLines(2), overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(4.dp))
                 val size = if (item.sizeBytes > 0) " | " + formatSize(item.sizeBytes) else ""
