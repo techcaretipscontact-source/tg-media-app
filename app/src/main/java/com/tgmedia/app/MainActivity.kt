@@ -182,6 +182,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         ThemeStore.init(applicationContext)
+        com.tgmedia.app.series.QualityStore.init(applicationContext)
         DownloadManager.init(applicationContext)
         NetworkStatus.init(applicationContext)
         TelegramAuth.start(this)
