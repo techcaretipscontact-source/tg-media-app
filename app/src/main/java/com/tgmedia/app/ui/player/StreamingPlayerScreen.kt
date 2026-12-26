@@ -282,10 +282,10 @@ fun StreamingPlayerScreen(
     // Qualities of this video. Saved files play as they are, so none are offered for them.
     val variants = if (offline || current.localPath != null) emptyList()
         else com.tgmedia.app.series.QualityStore.sets[current.messageId].orEmpty()
-    val qualityPrefs = remember { context.getSharedPreferences("player_quality", android.content.Context.MODE_PRIVATE) }
-    var preferred by remember { mutableStateOf(qualityPrefs.getString("label", null) ?: "720p") }
+    var preferred by remember { mutableStateOf(com.tgmedia.app.series.QualityStore.preferredHeight(context)) }
     var variantItems by remember { mutableStateOf<Map<Long, MediaItem>>(emptyMap()) }
-    val carry = remember { HashMap<Long, Long>() }
+    // The player now on screen and its episode. A new player for the same episode takes over its place.
+    val lastPlayer = remember { arrayOfNulls<Pair<Long, ExoPlayer>>(1) }
     LaunchedEffect(variants) {
         if (variants.isNotEmpty()) {
             com.tgmedia.app.telegram.ChannelRepository.fetchByIds(variants.map { it.messageId }) { found ->
@@ -294,9 +294,8 @@ fun StreamingPlayerScreen(
         }
     }
     // The chosen quality, or the closest one this video has.
-    fun height(label: String) = label.removeSuffix("p").toIntOrNull() ?: 0
     val available = variants.filter { (variantItems[it.messageId]?.videoFileId ?: 0) != 0 }
-    val chosen = available.minByOrNull { kotlin.math.abs(height(it.label) - height(preferred)) }
+    val chosen = com.tgmedia.app.series.QualityStore.closest(available, preferred)
     val playing = chosen?.let { variantItems[it.messageId] } ?: current
 
     val fileId = playing.videoFileId
@@ -304,6 +303,10 @@ fun StreamingPlayerScreen(
     val localFile = current.localPath?.let { p -> JFile(p).takeIf { it.exists() } }
 
     val exoPlayer = remember(fileId, localFile?.path) {
+        // The old player is not released yet here, so its place is exact.
+        val before = lastPlayer[0]?.takeIf { it.first == current.messageId }?.second
+        val carriedPosition = before?.currentPosition
+        val carriedPlay = before?.playWhenReady
         ExoPlayer.Builder(context).build().apply {
             addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
@@ -332,11 +335,12 @@ fun StreamingPlayerScreen(
             }
             // fix: while the Continue-Play gate is still waiting on this (the very first) episode,
             // start from 0:00 instead of resuming, and don't auto-play until the user confirms.
-            val resumeAt = carry.remove(current.messageId)
+            val resumeAt = carriedPosition
                 ?: if (continueConfirmed) PlaybackPositionStore.get(current.messageId, fileId) else 0L
             if (resumeAt > 0) seekTo(resumeAt)
             prepare()
-            playWhenReady = continueConfirmed
+            playWhenReady = carriedPlay ?: continueConfirmed
+            lastPlayer[0] = Pair(current.messageId, this)
         }
     }
 
@@ -350,9 +354,6 @@ fun StreamingPlayerScreen(
     DisposableEffect(exoPlayer) {
         onDispose {
             PlaybackPositionStore.save(current.messageId, fileId, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
-            // Keeps the place when only the quality changes.
-            val at = exoPlayer.currentPosition
-            if (at > 0 && (exoPlayer.duration <= 0 || at < exoPlayer.duration - 10_000)) carry[current.messageId] = at
             exoPlayer.release()
             // Stop fetching a streamed file nobody is watching. A saved download keeps going.
             if (localFile == null && DownloadManager.entries.value.none { it.fileId == fileId }) {
@@ -787,10 +788,11 @@ fun StreamingPlayerScreen(
                             if (available.size > 1) {
                                 Text("Quality", color = Color.White, style = MaterialTheme.typography.titleMedium)
                                 Row(modifier = Modifier.fillMaxWidth()) {
-                                    available.sortedByDescending { height(it.label) }.forEach { v ->
+                                    available.sortedByDescending { it.height }.forEach { v ->
                                         TextButton(onClick = {
-                                            preferred = v.label
-                                            qualityPrefs.edit().putString("label", v.label).apply()
+                                            preferred = v.height
+                                            playerError = null
+                                            com.tgmedia.app.series.QualityStore.setPreferredHeight(context, v.height)
                                             settingsOpen = false
                                         }) {
                                             Text(if (v == chosen) "✓ " + v.label else v.label, color = Color.White)
