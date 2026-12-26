@@ -2,15 +2,10 @@ package com.tgmedia.app.ui.home
 
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.DisposableEffect
-import androidx.core.view.WindowCompat
-import android.app.Activity
 import com.tgmedia.app.network.NetworkStatus
 import android.widget.Toast
 import androidx.compose.material.icons.filled.Refresh
@@ -87,9 +82,7 @@ fun HomeScreen(
     onEditFeatured: () -> Unit = {},
     onEditLatest: () -> Unit = {},
     // Status bar height: the hero picture goes behind it.
-    topInset: Dp = 0.dp,
-    // True while the big player hides this page.
-    covered: Boolean = false
+    topInset: Dp = 0.dp
 ) {
     val look = LocalAppLook.current
     val liveState by ChannelRepository.state.collectAsState()
@@ -229,6 +222,7 @@ fun HomeScreen(
     val topBackdrop = rememberLiquidBackdrop()
 
     val listState = rememberLazyListState()
+    val heroPhotos by SeriesRepository.heroes.collectAsState()
     val overHero = !showCached && state is ChannelState.Ready && heroGroup != null
     val fadeDistance = with(LocalDensity.current) { (HERO_HEIGHT - topInset - HOME_HEADER_HEIGHT).toPx() }
     // 0 while the picture is behind the header, 1 once the page has scrolled past it.
@@ -239,19 +233,6 @@ fun HomeScreen(
                 listState.firstVisibleItemIndex > 0 -> 1f
                 else -> (listState.firstVisibleItemScrollOffset / fadeDistance).coerceIn(0f, 1f)
             }
-        }
-    }
-
-    // The status bar icons are white while a picture is behind them.
-    val view = LocalView.current
-    val whiteIcons = overHero && !covered && scrolled < 0.5f
-    DisposableEffect(whiteIcons) {
-        val window = (view.context as? Activity)?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        val before = controller?.isAppearanceLightStatusBars
-        if (whiteIcons) controller?.isAppearanceLightStatusBars = false
-        onDispose {
-            if (whiteIcons && before != null) controller?.isAppearanceLightStatusBars = before
         }
     }
 
@@ -279,7 +260,8 @@ fun HomeScreen(
                 ) {
                     item(key = "hero") {
                         if (heroGroup != null) {
-                            HeroSection(group = heroGroup)
+                            // The admin's own photos are used on All only.
+                            HeroSection(group = heroGroup, photos = if (category == 0) heroPhotos else emptyMap())
                         } else {
                             Spacer(Modifier.height(topInset + HOME_HEADER_HEIGHT))
                         }
@@ -373,7 +355,7 @@ fun HomeScreen(
                 CATEGORIES,
                 category,
                 Modifier.align(Alignment.TopCenter).padding(top = topInset + CATEGORY_BAR_TOP),
-                color = lerp(Color.White, look.text, scrolled)
+                color = look.text
             ) {
                 // Without internet the saved page cannot be filtered.
                 if (showCached) {
@@ -439,11 +421,7 @@ private fun HomeTopBar(
     onRefresh: () -> Unit,
     onOpenSearch: () -> Unit,
     backdrop: LiquidBackdrop,
-    modifier: Modifier = Modifier,
-    // Status bar height: the hero picture goes behind it.
-    topInset: Dp = 0.dp,
-    // True while the big player hides this page.
-    covered: Boolean = false
+    modifier: Modifier = Modifier
 ) {
     val look = LocalAppLook.current
     val liquid = liquidGlassActive()
