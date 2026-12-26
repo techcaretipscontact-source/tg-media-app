@@ -321,6 +321,8 @@ class MainActivity : ComponentActivity() {
                         val backdrop = rememberLiquidBackdrop()
                         val liquidActive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                             !look.solid && look.settings.liquid && !look.settings.lite
+                        // Lite mode has no band behind the tab bar.
+                        val noBand = liquidActive || (!look.solid && look.settings.lite)
 
                         Box(
                             modifier = Modifier.fillMaxSize().padding(padding).onGloballyPositioned {
@@ -516,8 +518,8 @@ class MainActivity : ComponentActivity() {
                                         .background(
                                             Brush.verticalGradient(
                                                 0f to look.bg.copy(alpha = 0f),
-                                                0.45f to look.bg.copy(alpha = if (liquidActive) 0f else 0.85f),
-                                                1f to look.bg.copy(alpha = if (liquidActive) 0f else 1f)
+                                                0.45f to look.bg.copy(alpha = if (noBand) 0f else 0.85f),
+                                                1f to look.bg.copy(alpha = if (noBand) 0f else 1f)
                                             )
                                         )
                                         .padding(top = 30.dp)
