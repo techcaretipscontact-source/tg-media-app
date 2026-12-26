@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.components
 
+import androidx.compose.runtime.SideEffect
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,7 +38,9 @@ fun PosterImage(
     corner: Dp = 0.dp,
     contentScale: ContentScale = ContentScale.Crop,
     // set for a downloaded entry that already has the file on disk, so it shows with no TDLib/network call
-    localPath: String? = null
+    localPath: String? = null,
+    // Reports height divided by width of the picture, once one is shown.
+    onShape: ((Float) -> Unit)? = null
 ) {
     val key = TelegramImageLoader.keyFor(fileId, targetPx)
     var bitmap by remember(key) { mutableStateOf<Bitmap?>(if (fileId != 0) TelegramImageLoader.cached(key) else null) }
@@ -72,6 +75,9 @@ fun PosterImage(
     ) {
         val shown = bitmap ?: preview
         if (shown != null) {
+            if (onShape != null && shown.width > 0) {
+                SideEffect { onShape(shown.height.toFloat() / shown.width.toFloat()) }
+            }
             Image(
                 bitmap = shown.asImageBitmap(),
                 contentDescription = null,
