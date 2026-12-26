@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.series
 
+import com.tgmedia.app.ui.nameLines
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -67,7 +68,7 @@ fun SeriesCard(series: SeriesGroup, onClick: () -> Unit) {
                     color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(series.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(series.title, maxLines = nameLines(2), overflow = TextOverflow.Ellipsis)
             }
         }
     }
