@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.search
 
+import com.tgmedia.app.ui.nameLines
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -172,7 +173,7 @@ private fun VideoRow(item: MediaItem, overrideTitle: String?, overrideThumb: Int
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     title.ifBlank { "Video" },
-                    maxLines = 2,
+                    maxLines = nameLines(2),
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
