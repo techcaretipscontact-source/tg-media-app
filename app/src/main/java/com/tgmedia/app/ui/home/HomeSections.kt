@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.home
 
+import androidx.compose.foundation.layout.heightIn
 import com.tgmedia.app.ui.nameLines
 import com.tgmedia.app.ui.components.glassGloss
 import androidx.compose.animation.Crossfade
@@ -131,21 +132,21 @@ fun HeroSection(group: SeriesGroup?) {
                     targetPx = 900
                 )
             }
+            // Shade behind the title, then a short fade into the page.
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.35f to Color.Black.copy(alpha = 0f),
-                            1f to Color.Black.copy(alpha = 0.65f)
-                        )
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.6f),
+                        0.45f to Color.Black.copy(alpha = 0f),
+                        1f to Color.Black.copy(alpha = 0.55f)
                     )
+                )
             )
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(40.dp)
+                    .height(44.dp)
                     .background(Brush.verticalGradient(listOf(look.bg.copy(alpha = 0f), look.bg)))
             )
             Crossfade(
@@ -157,7 +158,7 @@ fun HeroSection(group: SeriesGroup?) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
+                        .padding(start = 24.dp, end = 24.dp, bottom = 52.dp),
                     verticalArrangement = Arrangement.Bottom,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -182,22 +183,20 @@ fun HeroSection(group: SeriesGroup?) {
     }
 }
 
-val HERO_HEIGHT = 190.dp
+/** The hero includes the room behind the status bar. */
+val HERO_HEIGHT = 300.dp
 
 /** Where the category bar sits (just below Search) and how much room the list leaves above itself. */
 val CATEGORY_BAR_TOP = 74.dp
 val HOME_HEADER_HEIGHT = 122.dp
 
-/** Stays in place while the page scrolls under it. Its colours follow the theme. */
+/** Stays in place while the page scrolls under it. [color] is chosen by the page behind. */
 @Composable
-fun CategoryRow(names: List<String>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
-    val look = LocalAppLook.current
+fun CategoryRow(names: List<String>, selected: Int, modifier: Modifier = Modifier, color: Color, onSelect: (Int) -> Unit) {
     Row(
         modifier = modifier
             .padding(horizontal = 16.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(look.radius))
-            .background(look.bg.copy(alpha = 0.82f))
             .padding(horizontal = 4.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
@@ -206,7 +205,7 @@ fun CategoryRow(names: List<String>, selected: Int, modifier: Modifier = Modifie
             val isSelected = index == selected
             Text(
                 text = name,
-                color = look.text.copy(alpha = if (isSelected) 1f else 0.65f),
+                color = color.copy(alpha = if (isSelected) 1f else 0.7f),
                 fontSize = 15.sp,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                 modifier = Modifier
@@ -282,27 +281,26 @@ private fun FeaturedCard(
 ) {
     val look = LocalAppLook.current
     val cover = rememberCover(group)
+    Box(modifier = modifier) {
     Row(
-        modifier = modifier
+        modifier = Modifier
+            .padding(top = 12.dp)
+            .fillMaxWidth()
             .glassPressable(look.radius, TouchKind.Tile, onClick = onOpen)
-            .padding(8.dp),
+            // Keeps the text readable where the card lies over the picture.
+            .background(look.bg.copy(alpha = 0.86f), RoundedCornerShape(look.radius))
+            .padding(8.dp)
+            .heightIn(min = 42.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        PosterImage(
-            miniThumbnail = cover.mini,
-            fileId = cover.fileId,
-            modifier = Modifier.size(width = 44.dp, height = 62.dp),
-            targetPx = 300,
-            corner = LocalAppLook.current.scaled(10.dp)
-        )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(54.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 group.title,
                 color = look.text,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                maxLines = nameLines(2),
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(4.dp))
@@ -320,6 +318,16 @@ private fun FeaturedCard(
         ) {
             Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = look.onAccent)
         }
+    }
+    PosterImage(
+        miniThumbnail = cover.mini,
+        fileId = cover.fileId,
+        modifier = Modifier.align(Alignment.BottomStart)
+            .padding(start = 8.dp, bottom = 8.dp)
+            .size(width = 44.dp, height = 62.dp),
+        targetPx = 300,
+        corner = LocalAppLook.current.scaled(10.dp)
+    )
     }
 }
 
