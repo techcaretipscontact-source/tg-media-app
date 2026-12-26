@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.watch
 
+import com.tgmedia.app.ui.nameLines
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.filled.Close
@@ -368,7 +369,7 @@ private fun EpisodeRowView(row: EpisodeRow, checked: Boolean, onToggle: (Boolean
     ) {
         Column(modifier = Modifier.weight(1f)) {
             val titleLine = row.label + (row.name.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
-            Text(text = titleLine, color = look.text, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+            Text(text = titleLine, color = look.text, style = MaterialTheme.typography.bodyMedium, maxLines = nameLines(1))
             val secondLine = when (status) {
                 is RowStatus.NotSaveable -> status.reason
                 is RowStatus.AlreadyHandled -> status.label
