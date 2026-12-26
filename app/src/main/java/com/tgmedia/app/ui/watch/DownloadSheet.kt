@@ -51,7 +51,11 @@ import com.tgmedia.app.downloads.DownloadManager
 import com.tgmedia.app.downloads.DownloadState
 import com.tgmedia.app.downloads.EnqueueResult
 import com.tgmedia.app.downloads.formatBytes
+import com.tgmedia.app.series.QualityStore
 import com.tgmedia.app.series.SeriesGroup
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalContext
 import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.telegram.ChannelRepository
 import com.tgmedia.app.telegram.MediaItem
@@ -65,6 +69,10 @@ private sealed interface RowStatus {
 }
 
 private data class EpisodeRow(
+    // The main video's id; [item] may be another quality of it.
+    val id: Long,
+    val name: String,
+    val quality: String?,
     val item: MediaItem,
     val label: String,
     val status: RowStatus
@@ -114,7 +122,10 @@ fun DownloadSheet(
             titles.await()
             target = maxOf(target, 40)
 
-            val chunks = episodeIds.chunked(maxOf(1, (episodeIds.size + 5) / 6))
+            val wanted = episodeIds.flatMap { id ->
+                listOf(id) + QualityStore.sets[id].orEmpty().map { it.messageId }
+            }.distinct()
+            val chunks = wanted.chunked(maxOf(1, (wanted.size + 5) / 6))
             val all = ArrayList<MediaItem>()
             chunks.forEachIndexed { index, chunk ->
                 val part = CompletableDeferred<List<MediaItem>>()
@@ -139,6 +150,9 @@ fun DownloadSheet(
     val selected = remember(episodeIds) { mutableStateMapOf<Long, Boolean>() }
 
     val overrides by ConfigRepository.overrides.collectAsState()
+
+    val context = LocalContext.current
+    var pickedHeight by remember { mutableStateOf(QualityStore.preferredHeight(context)) }
 
     Column(modifier = modifier.background(look.bg)) {
         val loaded = episodes
@@ -183,10 +197,21 @@ fun DownloadSheet(
         val numberOf = episodeIds.mapIndexed { index, id -> id to (badges[id]?.episode ?: (index + 1)) }.toMap()
         val allNumbers = numberOf.values.toList()
 
+        // The qualities on offer across this group, best first.
+        val choices = episodeIds.flatMap { QualityStore.sets[it].orEmpty() }
+            .filter { byId[it.messageId] != null }
+            .distinctBy { it.height }
+            .sortedByDescending { it.height }
+        val current = QualityStore.closest(choices, pickedHeight)
+
         val rows = episodeIds.mapNotNull { id ->
-            val item = byId[id] ?: return@mapNotNull null
+            val main = byId[id] ?: return@mapNotNull null
+            // The picked quality, or the closest one this episode has.
+            val options = QualityStore.sets[id].orEmpty().filter { byId[it.messageId]?.canBeSaved == true }
+            val variant = QualityStore.closest(options, current?.height ?: pickedHeight)
+            val item = variant?.let { byId[it.messageId] } ?: main
             val number = numberOf.getValue(id)
-            val existing = entries.firstOrNull { it.messageId == id }
+            val existing = entries.firstOrNull { it.videoId == id }
             val status = when {
                 !item.canBeSaved -> RowStatus.NotSaveable("Not available to save")
                 existing != null && existing.state == DownloadState.Done -> RowStatus.AlreadyHandled("Downloaded")
@@ -195,17 +220,17 @@ fun DownloadSheet(
                 else -> RowStatus.Selectable
             }
             val label = badges[id]?.label() ?: "EP $number"
-            EpisodeRow(item = item, label = label, status = status)
+            EpisodeRow(id = id, name = main.caption, quality = variant?.label, item = item, label = label, status = status)
         }
 
         val totalRange = rangeLabel(allNumbers)
         val missingRange = missingLabel(allNumbers)
-        val selectedRows = rows.filter { it.status == RowStatus.Selectable && selected[it.item.messageId] == true }
+        val selectedRows = rows.filter { it.status == RowStatus.Selectable && selected[it.id] == true }
         val selectedSize = selectedRows.sumOf { it.item.sizeBytes }
 
         val selectableRows = rows.filter { it.status == RowStatus.Selectable }
         val allSelected = selectableRows.isNotEmpty() &&
-            selectableRows.all { selected[it.item.messageId] == true }
+            selectableRows.all { selected[it.id] == true }
 
         Column(modifier = Modifier.fillMaxSize()) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -235,12 +260,29 @@ fun DownloadSheet(
             }
             HorizontalDivider(color = look.text.copy(alpha = 0.08f), modifier = Modifier.padding(top = 8.dp))
 
+            if (choices.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Quality", color = look.textSecondary, modifier = Modifier.padding(horizontal = 8.dp))
+                    choices.forEach { c ->
+                        TextButton(onClick = {
+                            pickedHeight = c.height
+                            QualityStore.setPreferredHeight(context, c.height)
+                        }) {
+                            Text(if (c.height == current?.height) "✓ " + c.label else c.label)
+                        }
+                    }
+                }
+            }
+
             LazyColumn(modifier = Modifier.weight(1f)) {
-                items(rows, key = { it.item.messageId }) { row ->
+                items(rows, key = { it.id }) { row ->
                     EpisodeRowView(
                         row = row,
-                        checked = selected[row.item.messageId] == true,
-                        onToggle = { checkedNow -> selected[row.item.messageId] = checkedNow }
+                        checked = selected[row.id] == true,
+                        onToggle = { checkedNow -> selected[row.id] = checkedNow }
                     )
                 }
             }
@@ -257,7 +299,7 @@ fun DownloadSheet(
                     onClick = {
                         val select = !allSelected
                         for (row in selectableRows) {
-                            selected[row.item.messageId] = select
+                            selected[row.id] = select
                         }
                     }
                 ) {
@@ -278,8 +320,7 @@ fun DownloadSheet(
                                     row.item.sizeBytes,
                                     episodeName(
                                         row.label,
-                                        overrides[row.item.messageId]?.title?.takeIf { it.isNotBlank() }
-                                            ?: row.item.caption
+                                        overrides[row.id]?.title?.takeIf { it.isNotBlank() } ?: row.name
                                     )
                                 )
                                 // NotEnoughSpace/AlreadyQueued/etc can still happen here (e.g. the
@@ -326,12 +367,12 @@ private fun EpisodeRowView(row: EpisodeRow, checked: Boolean, onToggle: (Boolean
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            val titleLine = row.label + (row.item.caption.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+            val titleLine = row.label + (row.name.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
             Text(text = titleLine, color = look.text, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
             val secondLine = when (status) {
                 is RowStatus.NotSaveable -> status.reason
                 is RowStatus.AlreadyHandled -> status.label
-                RowStatus.Selectable -> formatBytes(row.item.sizeBytes)
+                RowStatus.Selectable -> listOfNotNull(row.quality, formatBytes(row.item.sizeBytes)).joinToString(" · ")
             }
             Text(text = secondLine, color = look.textSecondary, style = MaterialTheme.typography.bodySmall)
         }
