@@ -1,5 +1,11 @@
 package com.tgmedia.app.config
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.platform.LocalContext
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import android.net.Uri
 import com.tgmedia.app.ui.nameLines
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -357,6 +363,7 @@ fun AdminFeaturedEditor(onBack: () -> Unit, modifier: Modifier = Modifier) {
             itemsIndexed(selected.toList(), key = { _, id -> "s_" + id }) { index, id ->
                 val g = byId[id]
                 if (g != null) {
+                    Column {
                     GroupEditorRow(
                         group = g,
                         canUp = index > 0,
@@ -365,6 +372,8 @@ fun AdminFeaturedEditor(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         onDown = { selected.add(index + 1, selected.removeAt(index)) },
                         onRemove = { selected.removeAt(index) }
                     )
+                    HeroPhotoRow(g.id)
+                    }
                 }
             }
             item(key = "availableTitle") { SectionLabel("Available groups") }
@@ -381,6 +390,55 @@ fun AdminFeaturedEditor(onBack: () -> Unit, modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+/** The photo shown at the top of All for this group. Sent at once, without the Save button. */
+@Composable
+private fun HeroPhotoRow(sid: String) {
+    val look = LocalAppLook.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val heroes by SeriesRepository.heroes.collectAsState()
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    fun finished(ok: Boolean, err: String?, done: String) {
+        scope.launch {
+            busy = false
+            message = if (ok) done else err ?: "Failed to save."
+            if (ok) SeriesAdmin.refreshLater()
+        }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                busy = true
+                message = "Uploading..."
+                val path = withContext(Dispatchers.IO) { prepareImage(context, uri) }
+                if (path == null) {
+                    busy = false
+                    message = "Could not read the selected image."
+                } else {
+                    SeriesAdmin.sendHero(sid, path) { ok, err -> finished(ok, err, "Hero photo saved.") }
+                }
+            }
+        }
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(enabled = !busy, onClick = { picker.launch("image/*") }) {
+            Text(if (sid in heroes) "Change hero photo" else "Add hero photo")
+        }
+        if (sid in heroes) {
+            TextButton(enabled = !busy, onClick = {
+                busy = true
+                message = "Removing..."
+                SeriesAdmin.removeHero(sid) { ok, err -> finished(ok, err, "Cover is used again.") }
+            }) { Text("Remove") }
+        }
+    }
+    message?.let { Text(it, color = look.textSecondary, fontSize = 12.sp) }
 }
 
 @Composable
