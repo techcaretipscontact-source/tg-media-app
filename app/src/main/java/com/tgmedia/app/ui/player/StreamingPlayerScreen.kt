@@ -878,19 +878,23 @@ fun StreamingPlayerScreen(
                 if (settingsOpen) {
                     Box(
                         modifier = Modifier.fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.5f))
+                            .background(Color.Black.copy(alpha = 0.2f))
                             .clickable { settingsOpen = false }
                     ) {
                         Column(
-                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                                .background(Color(0xFF1C1C1E))
+                            // A small card at the right side, only as wide as its text needs.
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                                .padding(8.dp)
+                                .width(168.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF1C1C1E).copy(alpha = 0.72f))
                                 .clickable(enabled = true) { }
                                 .verticalScroll(rememberScrollState())
-                                .padding(16.dp)
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
                         ) {
                             if (available.size > 1) {
-                                Text("Quality", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                                Row(modifier = Modifier.fillMaxWidth()) {
+                                Text("Quality", color = Color.White, style = MaterialTheme.typography.titleSmall)
+                                Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                                     available.sortedByDescending { it.height }.forEach { v ->
                                         TextButton(onClick = {
                                             preferred = v.height
@@ -902,16 +906,16 @@ fun StreamingPlayerScreen(
                                         }
                                     }
                                 }
-                                Spacer(Modifier.height(12.dp))
+                                Spacer(Modifier.height(4.dp))
                             }
-                            Text("Speed", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(12.dp))
+                            Text("Speed", color = Color.White, style = MaterialTheme.typography.titleSmall)
+                            Spacer(Modifier.height(4.dp))
                             Column {
                                 SPEEDS.forEach { sp ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth()
                                             .clickable { speed = sp; isFastForward = false; exoPlayer.setPlaybackSpeed(sp) }
-                                            .padding(vertical = 8.dp),
+                                            .padding(vertical = 6.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(sp.toString() + "x", color = Color.White)
