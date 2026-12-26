@@ -105,7 +105,7 @@ fun FloatingControls(
             modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp)
                 .background(Color.White.copy(alpha = 0.3f))
         ) {
-            Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight().background(Color(0xFFE53935)))
+            Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight().background(com.tgmedia.app.ui.theme.LocalAppLook.current.accent))
         }
     }
 }
