@@ -44,7 +44,10 @@ data class DownloadEntity(
     val needsRedownload: Boolean,
     // Phase 3: set when a download request itself came back as an error (not just offline/paused),
     // so the Downloads screen can show why, instead of a frozen progress bar.
-    val failReason: String? = null
+    val failReason: String? = null,
+    // The main video of this download (0 = messageId itself) and its quality label.
+    val mainId: Long = 0L,
+    val quality: String? = null
 )
 
 @Dao
@@ -75,7 +78,15 @@ val MIGRATION_1_2: Migration = object : Migration(1, 2) {
     }
 }
 
-@Database(entities = [DownloadEntity::class], version = 2, exportSchema = false)
+/** Adds the quality columns. Saved downloads stay. */
+val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE downloads ADD COLUMN mainId INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE downloads ADD COLUMN quality TEXT")
+    }
+}
+
+@Database(entities = [DownloadEntity::class], version = 3, exportSchema = false)
 abstract class TgDatabase : RoomDatabase() {
     abstract fun downloadDao(): DownloadDao
 }
