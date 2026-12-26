@@ -295,7 +295,7 @@ private fun FeaturedCard(
             fileId = cover.fileId,
             modifier = Modifier.size(width = 56.dp, height = 78.dp),
             targetPx = 300,
-            corner = 10.dp
+            corner = LocalAppLook.current.scaled(10.dp)
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -357,14 +357,14 @@ private fun LatestCard(entry: LatestEntry, modifier: Modifier, onClick: () -> Un
                 fileId = if (custom != 0) custom else entry.item.thumbnailFileId,
                 modifier = Modifier.fillMaxSize(),
                 targetPx = 480,
-                corner = 12.dp
+                corner = LocalAppLook.current.scaled(12.dp)
             )
             if (label != null) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(LocalAppLook.current.scaled(8.dp)))
                         .background(Color(0xFFE53935))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
@@ -414,7 +414,7 @@ private fun PosterCard(group: SeriesGroup, onClick: () -> Unit) {
             fileId = cover.fileId,
             modifier = Modifier.size(width = 104.dp, height = 146.dp),
             targetPx = 400,
-            corner = 14.dp
+            corner = LocalAppLook.current.scaled(14.dp)
         )
         Spacer(Modifier.height(6.dp))
         Text(
