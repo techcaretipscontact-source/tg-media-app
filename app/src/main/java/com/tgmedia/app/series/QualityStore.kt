@@ -1,25 +1,55 @@
 package com.tgmedia.app.series
 
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-data class QualityVariant(val messageId: Long, val label: String)
+data class QualityVariant(
+    val messageId: Long,
+    val label: String,
+    // Used to find the closest quality, so a renamed label ("HD") still works.
+    val height: Int = label.filter { it.isDigit() }.toIntOrNull() ?: 0
+)
 
 /** Which posts are the same video in other qualities. The key is the main video's message id. */
 object QualityStore {
+    private const val PREFS = "player_quality"
+
     var sets by mutableStateOf<Map<Long, List<QualityVariant>>>(emptyMap())
         private set
-    private var copies by mutableStateOf<Set<Long>>(emptySet())
+    private var mains by mutableStateOf<Map<Long, Long>>(emptyMap())
 
     fun replaceAll(map: Map<Long, List<QualityVariant>>) {
         val clean = map.filterValues { it.size > 1 }
         sets = clean
-        copies = clean.flatMap { (main, list) -> list.map { it.messageId }.filter { it != main } }.toSet()
+        mains = clean.flatMap { (main, list) -> list.map { it.messageId to main } }
+            .filter { it.first != it.second }
+            .toMap()
     }
 
     fun put(main: Long, list: List<QualityVariant>) = replaceAll(sets + (main to list))
 
     /** True for an extra quality post, which lists must not show as its own video. */
-    fun isCopy(messageId: Long): Boolean = messageId in copies
+    fun isCopy(messageId: Long): Boolean = messageId in mains
+
+    /** The main video of a post. A post that is not a copy is its own main video. */
+    fun mainOf(messageId: Long): Long = mains[messageId] ?: messageId
+
+    fun labelOf(messageId: Long): String? =
+        sets[mainOf(messageId)]?.firstOrNull { it.messageId == messageId }?.label
+
+    fun closest(list: List<QualityVariant>, height: Int): QualityVariant? =
+        list.minByOrNull { kotlin.math.abs(it.height - height) }
+
+    /** The quality last picked in the player or the download list. */
+    fun preferredHeight(context: Context): Int {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val old = prefs.getString("label", null)?.removeSuffix("p")?.toIntOrNull() ?: 720
+        return prefs.getInt("height", old)
+    }
+
+    fun setPreferredHeight(context: Context, height: Int) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("height", height).apply()
+    }
 }
