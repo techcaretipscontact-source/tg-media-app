@@ -1,5 +1,7 @@
 package com.tgmedia.app.ui.me
 
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import com.tgmedia.app.ui.components.glassChip
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
@@ -60,7 +62,6 @@ import com.tgmedia.app.ui.components.plainClickable
 import com.tgmedia.app.ui.components.rubberBand
 import com.tgmedia.app.ui.theme.BOUNCE_NAMES
 import com.tgmedia.app.ui.theme.CornerStyle
-import com.tgmedia.app.ui.theme.GlassStyle
 import com.tgmedia.app.ui.theme.LocalAppLook
 import com.tgmedia.app.ui.theme.SurfaceMode
 import com.tgmedia.app.ui.theme.Texture
@@ -77,6 +78,7 @@ fun MeScreen(
     val look = LocalAppLook.current
     val settings by ThemeStore.settings.collectAsState()
     var more by remember { mutableStateOf(false) }
+    var confirmLogout by remember { mutableStateOf(false) }
     var userName by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -93,6 +95,23 @@ fun MeScreen(
         label = "chevron"
     )
     val glassOnly = settings.surface == SurfaceMode.Glass
+
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("Log out?") },
+            text = { Text("All downloaded videos and saved watch positions will be removed from this phone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLogout = false
+                    TelegramAuth.logout()
+                }) { Text("Log out") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLogout = false }) { Text("Cancel") }
+            }
+        )
+    }
 
     Column(
         modifier = modifier
@@ -144,7 +163,7 @@ fun MeScreen(
                 Box(
                     modifier = Modifier
                         .height(40.dp)
-                        .plainClickable { TelegramAuth.logout() }
+                        .plainClickable { confirmLogout = true }
                         .clip(CircleShape)
                         .glassChip(999.dp, look.text.copy(alpha = 0.12f))
                         .padding(horizontal = 16.dp),
@@ -182,18 +201,6 @@ fun MeScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SettingCard(enabled = glassOnly) {
                     Column {
-                        Text("Glass style", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Spacer(Modifier.height(10.dp))
-                        SegmentedControl(
-                            options = listOf("iOS", "OriginOS", "HyperOS"),
-                            selectedIndex = settings.glassStyle.ordinal,
-                            enabled = glassOnly,
-                            onSelect = { i -> ThemeStore.update { it.copy(glassStyle = GlassStyle.values()[i]) } }
-                        )
-                    }
-                }
-                SettingCard(enabled = glassOnly) {
-                    Column {
                         Text("Texture", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         val names = listOf("Realistic", "Natural", "Soft")
                         Texture.values().forEachIndexed { i, t ->
@@ -216,15 +223,6 @@ fun MeScreen(
                             onSelect = { i -> ThemeStore.update { it.copy(corner = CornerStyle.values()[i]) } }
                         )
                     }
-                }
-                SettingCard(enabled = glassOnly) {
-                    SwitchRow(
-                        title = "Glow on touch",
-                        subtitle = "Soft light follows your finger on glass.",
-                        checked = settings.glow,
-                        enabled = glassOnly,
-                        onChange = { v -> ThemeStore.update { it.copy(glow = v) } }
-                    )
                 }
                 SettingCard(enabled = glassOnly) {
                     SwitchRow(
