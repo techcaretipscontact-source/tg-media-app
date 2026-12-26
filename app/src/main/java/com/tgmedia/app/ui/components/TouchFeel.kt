@@ -41,7 +41,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Card: shrinks, glows, jellies and can be dragged sideways.
+ * Card: shrinks, jellies and can be dragged sideways.
  * Row: a plain card or list row. Shrinks and can be dragged sideways.
  * TopBar: glows and can be dragged in any direction.
  * Button: shrinks only.
@@ -59,39 +59,6 @@ internal object TouchArbiter {
     }
 
     fun isClaimed(id: PointerId, time: Long): Boolean = claimedId == id.value && claimedTime == time
-}
-
-/** The one soft light that follows the finger. Only a single surface can own it at a time. */
-object GlowState {
-    var owner by mutableStateOf<Any?>(null)
-    var x by mutableFloatStateOf(0f)
-    var y by mutableFloatStateOf(0f)
-    val alpha = Animatable(0f)
-
-    suspend fun show(key: Any, px: Float, py: Float) {
-        if (owner !== key) {
-            alpha.snapTo(0f)
-        }
-        owner = key
-        x = px
-        y = py
-        alpha.animateTo(1f, tween(120))
-    }
-
-    fun move(key: Any, px: Float, py: Float) {
-        if (owner === key) {
-            x = px
-            y = py
-        }
-    }
-
-    suspend fun release(key: Any) {
-        if (owner !== key) return
-        alpha.animateTo(0f, tween(400))
-        if (owner === key) {
-            owner = null
-        }
-    }
 }
 
 /** cubic-bezier easing that is allowed to overshoot past 1 (the springy release curve). */
@@ -209,7 +176,6 @@ private class ClickGuard {
 internal fun Modifier.touchFeel(
     surface: Modifier,
     kind: TouchKind,
-    glowKey: Any?,
     enabled: Boolean,
     tap: (() -> Unit)?
 ): Modifier {
@@ -228,7 +194,6 @@ internal fun Modifier.touchFeel(
     val pressScale = if (scales) BOUNCE_PRESS_SCALE[level] else 1f
     val overshoot = BOUNCE_OVERSHOOT[level]
     val jelly = (kind == TouchKind.Card || kind == TouchKind.Tile) && bounceOn && !look.solid && settings.liquid
-    val glowOn = glowKey != null && !look.solid && settings.glow && !reduceMotion
     val wobble = look.wobble
     val dragCapable = kind != TouchKind.Button && kind != TouchKind.Tile
     val dragBoth = kind == TouchKind.TopBar
@@ -248,7 +213,7 @@ internal fun Modifier.touchFeel(
         }
         .then(surface)
 
-    chain = chain.pointerInput(enabled, pressScale, overshoot, jelly, glowOn, wobble, dragOn, gain) {
+    chain = chain.pointerInput(enabled, pressScale, overshoot, jelly, wobble, dragOn, gain) {
         if (!enabled) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
@@ -273,9 +238,6 @@ internal fun Modifier.touchFeel(
             val startFeedback: () -> Unit = {
                 st.started = true
                 scope.launch { anim.pressIn(pressScale) }
-                if (glowOn && glowKey != null) {
-                    scope.launch { GlowState.show(glowKey, st.x, st.y) }
-                }
             }
             val startJob = scope.launch {
                 delay(70L)
@@ -289,9 +251,6 @@ internal fun Modifier.touchFeel(
                 startJob.cancel()
                 if (st.started) {
                     scope.launch { anim.springBack(overshoot) }
-                    if (glowKey != null) {
-                        scope.launch { GlowState.release(glowKey) }
-                    }
                 }
             }
             val startDrag: () -> Unit = {
@@ -300,9 +259,6 @@ internal fun Modifier.touchFeel(
                 val wasStarted = st.started
                 st.started = true
                 scope.launch { anim.pressIn(1.015f) }
-                if (glowOn && glowKey != null && !wasStarted) {
-                    scope.launch { GlowState.show(glowKey, st.x, st.y) }
-                }
             }
 
             var finger = true
@@ -335,9 +291,6 @@ internal fun Modifier.touchFeel(
                             anim.dx.snapTo(tx)
                             anim.dy.snapTo(ty)
                         }
-                        if (glowOn && glowKey != null) {
-                            GlowState.move(glowKey, st.x, st.y)
-                        }
                     } else if (!st.cancelled && !scrollIntent) {
                         val ax = abs(rawX)
                         val ay = abs(rawY)
@@ -357,9 +310,6 @@ internal fun Modifier.touchFeel(
                         } else if (ax > dragSlopPx && ax > ay) {
                             if (dragOn) startDrag() else dropFeedback()
                         }
-                        if (st.started && !st.cancelled && glowOn && glowKey != null) {
-                            GlowState.move(glowKey, st.x, st.y)
-                        }
                     }
                 }
             }
@@ -368,9 +318,6 @@ internal fun Modifier.touchFeel(
             if (dragging) {
                 guard.until = SystemClock.uptimeMillis() + 60L
                 scope.launch { anim.releaseDrag(overshoot) }
-                if (glowKey != null && glowOn) {
-                    scope.launch { GlowState.release(glowKey) }
-                }
             } else if (!st.cancelled) {
                 val wasStarted = st.started
                 st.started = true
@@ -382,14 +329,6 @@ internal fun Modifier.touchFeel(
                         anim.jelly(wobble)
                     } else {
                         anim.springBack(overshoot)
-                    }
-                }
-                if (glowKey != null && glowOn) {
-                    scope.launch {
-                        if (!wasStarted) {
-                            GlowState.show(glowKey, st.x, st.y)
-                        }
-                        GlowState.release(glowKey)
                     }
                 }
             }
@@ -427,7 +366,7 @@ internal fun Modifier.touchFeel(
     return chain
 }
 
-/** A glass surface that reacts to touch: shrinks, glows, jellies and can be dragged like the demo. */
+/** A glass surface that reacts to touch: shrinks, jellies and can be dragged like the demo. */
 @Composable
 fun Modifier.glassPressable(
     cornerRadius: Dp,
@@ -438,12 +377,10 @@ fun Modifier.glassPressable(
     // Draws this instead of the normal glass, for example the Liquid Glass lens.
     lens: Modifier? = null
 ): Modifier {
-    val glowKey = remember { Any() }
-    val surface = lens ?: Modifier.glassSurfaceGlow(cornerRadius, elevated, glowKey)
+    val surface = lens ?: Modifier.glassSurface(cornerRadius, elevated)
     return this.touchFeel(
         surface = surface,
         kind = kind,
-        glowKey = glowKey,
         enabled = enabled,
         tap = onClick
     )
@@ -455,7 +392,6 @@ fun Modifier.pressable(enabled: Boolean = true, onClick: () -> Unit): Modifier =
     this.touchFeel(
         surface = Modifier,
         kind = TouchKind.Button,
-        glowKey = null,
         enabled = enabled,
         tap = onClick
     )
@@ -466,7 +402,6 @@ fun Modifier.pressableCard(enabled: Boolean = true, onClick: () -> Unit): Modifi
     this.touchFeel(
         surface = Modifier,
         kind = TouchKind.Row,
-        glowKey = null,
         enabled = enabled,
         tap = onClick
     )
