@@ -1,5 +1,9 @@
 package com.tgmedia.app.ui.home
 
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.heightIn
 import com.tgmedia.app.ui.nameLines
 import com.tgmedia.app.ui.components.glassGloss
@@ -111,12 +115,34 @@ fun groupSubtitle(group: SeriesGroup): String {
     }
 }
 
+// The hero takes the shape of its picture. Kept outside the list, so scrolling away and back
+// does not make the page jump. Keyed by file id.
+private val heroShapes = mutableStateMapOf<Int, Float>()
+private var lastHeroShape: Float? = null
+
 /** Big banner at the top. It cross-fades when the active featured card changes. */
 @Composable
 fun HeroSection(group: SeriesGroup?, photos: Map<String, Int> = emptyMap()) {
     val look = LocalAppLook.current
 
-    Box(modifier = Modifier.fillMaxWidth().height(if (group != null) HERO_HEIGHT else 0.dp)) {
+    val shownId = if (group != null) {
+        val cover = rememberCover(group)
+        photos[group.id]?.takeIf { it != 0 } ?: cover.fileId
+    } else {
+        0
+    }
+    // Until a new picture's shape is known, the last one is kept.
+    val shape = heroShapes[shownId] ?: lastHeroShape
+    SideEffect { if (shape != null) lastHeroShape = shape }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+    val target = when {
+        group == null -> 0.dp
+        shape != null -> maxWidth * shape
+        else -> HERO_HEIGHT
+    }
+    val height by animateDpAsState(target, tween(350), label = "heroHeight")
+    Box(modifier = Modifier.fillMaxWidth().height(height)) {
         if (group != null) {
             Crossfade(
                 targetState = group,
@@ -126,11 +152,13 @@ fun HeroSection(group: SeriesGroup?, photos: Map<String, Int> = emptyMap()) {
             ) { g ->
                 val cover = rememberCover(g)
                 val own = photos[g.id] ?: 0
+                val id = if (own != 0) own else cover.fileId
                 PosterImage(
                     miniThumbnail = if (own != 0) null else cover.mini,
-                    fileId = if (own != 0) own else cover.fileId,
+                    fileId = id,
                     modifier = Modifier.fillMaxSize(),
-                    targetPx = 1280
+                    targetPx = 1280,
+                    onShape = { if (id != 0) heroShapes[id] = it }
                 )
             }
             // Soft shade from the top and from the bottom, in the theme's own colour.
@@ -178,9 +206,10 @@ fun HeroSection(group: SeriesGroup?, photos: Map<String, Int> = emptyMap()) {
             }
         }
     }
+    }
 }
 
-/** The hero includes the room behind the status bar. */
+/** Used only until the first picture has loaded. */
 val HERO_HEIGHT = 300.dp
 
 /** Where the category bar sits (just below Search) and how much room the list leaves above itself. */
