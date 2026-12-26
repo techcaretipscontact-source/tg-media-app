@@ -287,11 +287,17 @@ fun StreamingPlayerScreen(
     var variantItems by remember { mutableStateOf<Map<Long, MediaItem>>(emptyMap()) }
     // The player now on screen and its episode. A new player for the same episode takes over its place.
     val lastPlayer = remember { arrayOfNulls<Pair<Long, ExoPlayer>>(1) }
+    // The episode for which waiting on the other qualities was given up.
+    var gaveUpFor by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(variants) {
         if (variants.isNotEmpty()) {
+            val episode = current.messageId
             com.tgmedia.app.telegram.ChannelRepository.fetchByIds(variants.map { it.messageId }) { found ->
                 variantItems = variantItems + found.associateBy { it.messageId }
+                if (found.isEmpty()) gaveUpFor = episode
             }
+            delay(4000)
+            gaveUpFor = episode
         }
     }
     // The chosen quality, or the closest one this video has.
@@ -303,7 +309,11 @@ fun StreamingPlayerScreen(
     // fix2: play straight from the saved file when we have one on disk, no TDLib round trip (works offline)
     val localFile = current.localPath?.let { p -> JFile(p).takeIf { it.exists() } }
 
-    val exoPlayer = remember(fileId, localFile?.path) {
+    // Do not stream the main video while the preferred quality is still being looked up.
+    val waiting = localFile == null && gaveUpFor != current.messageId &&
+        variants.isNotEmpty() && variants.none { it.messageId in variantItems }
+
+    val exoPlayer = remember(fileId, localFile?.path, waiting) {
         // The old player is not released yet here, so its place is exact.
         val before = lastPlayer[0]?.takeIf { it.first == current.messageId }?.second
         val carriedPosition = before?.currentPosition
@@ -326,7 +336,9 @@ fun StreamingPlayerScreen(
                     playerError = (error.message ?: "Playback error") + " [" + error.errorCodeName + "]"
                 }
             })
-            if (localFile != null) {
+            if (waiting) {
+                // Nothing to load yet. The spinner stays until the player is rebuilt.
+            } else if (localFile != null) {
                 setMediaItem(Media3Item.fromUri(Uri.fromFile(localFile)))
             } else {
                 val dataSourceFactory = TelegramDataSource.Factory(fileId, playing.sizeBytes)
@@ -339,9 +351,10 @@ fun StreamingPlayerScreen(
             val resumeAt = carriedPosition
                 ?: if (continueConfirmed) PlaybackPositionStore.get(current.messageId, fileId) else 0L
             if (resumeAt > 0) seekTo(resumeAt)
-            prepare()
+            if (!waiting) prepare()
             playWhenReady = carriedPlay ?: continueConfirmed
-            lastPlayer[0] = Pair(current.messageId, this)
+            // An empty player has no position to hand on.
+            if (!waiting) lastPlayer[0] = Pair(current.messageId, this)
         }
     }
 
@@ -354,10 +367,11 @@ fun StreamingPlayerScreen(
 
     DisposableEffect(exoPlayer) {
         onDispose {
-            PlaybackPositionStore.save(current.messageId, fileId, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            // Saving from an empty player would erase the resume position.
+            if (!waiting) PlaybackPositionStore.save(current.messageId, fileId, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
             exoPlayer.release()
             // Stop fetching a streamed file nobody is watching. A saved download keeps going.
-            if (localFile == null && DownloadManager.entries.value.none { it.fileId == fileId }) {
+            if (!waiting && localFile == null && DownloadManager.entries.value.none { it.fileId == fileId }) {
                 DownloadController.cancel(fileId)
             }
         }
@@ -380,7 +394,7 @@ fun StreamingPlayerScreen(
     LaunchedEffect(exoPlayer) {
         while (true) {
             delay(5000)
-            PlaybackPositionStore.save(current.messageId, fileId, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            if (!waiting) PlaybackPositionStore.save(current.messageId, fileId, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
         }
     }
 
