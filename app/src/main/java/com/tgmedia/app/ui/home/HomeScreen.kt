@@ -1,5 +1,16 @@
 package com.tgmedia.app.ui.home
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.DisposableEffect
+import androidx.core.view.WindowCompat
+import android.app.Activity
 import com.tgmedia.app.network.NetworkStatus
 import android.widget.Toast
 import androidx.compose.material.icons.filled.Refresh
@@ -74,7 +85,11 @@ fun HomeScreen(
     onPlayGroup: (group: SeriesGroup, startMessageId: Long?) -> Unit,
     modifier: Modifier = Modifier,
     onEditFeatured: () -> Unit = {},
-    onEditLatest: () -> Unit = {}
+    onEditLatest: () -> Unit = {},
+    // Status bar height: the hero picture goes behind it.
+    topInset: Dp = 0.dp,
+    // True while the big player hides this page.
+    covered: Boolean = false
 ) {
     val look = LocalAppLook.current
     val liveState by ChannelRepository.state.collectAsState()
@@ -213,9 +228,36 @@ fun HomeScreen(
     // The list is recorded so the top bar glass can bend it.
     val topBackdrop = rememberLiquidBackdrop()
 
+    val listState = rememberLazyListState()
+    val overHero = !showCached && state is ChannelState.Ready && heroGroup != null
+    val fadeDistance = with(LocalDensity.current) { (HERO_HEIGHT - topInset - HOME_HEADER_HEIGHT).toPx() }
+    // 0 while the picture is behind the header, 1 once the page has scrolled past it.
+    val scrolled by remember(overHero, fadeDistance) {
+        derivedStateOf {
+            when {
+                !overHero -> 1f
+                listState.firstVisibleItemIndex > 0 -> 1f
+                else -> (listState.firstVisibleItemScrollOffset / fadeDistance).coerceIn(0f, 1f)
+            }
+        }
+    }
+
+    // The status bar icons are white while a picture is behind them.
+    val view = LocalView.current
+    val whiteIcons = overHero && !covered && scrolled < 0.5f
+    DisposableEffect(whiteIcons) {
+        val window = (view.context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val before = controller?.isAppearanceLightStatusBars
+        if (whiteIcons) controller?.isAppearanceLightStatusBars = false
+        onDispose {
+            if (whiteIcons && before != null) controller?.isAppearanceLightStatusBars = before
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         if (showCached) {
-            CachedHomeList(cached, blocked, Modifier.liquidBackdropSource(topBackdrop))
+            CachedHomeList(cached, blocked, Modifier.liquidBackdropSource(topBackdrop), topInset)
         } else when (val st = state) {
             is ChannelState.Idle, is ChannelState.Loading -> CenterBox {
                 CircularProgressIndicator()
@@ -231,14 +273,21 @@ fun HomeScreen(
             }
             is ChannelState.Ready -> {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize().liquidBackdropSource(topBackdrop).rubberBand(),
                     contentPadding = PaddingValues(bottom = 110.dp)
                 ) {
-                    item(key = "header") { Spacer(Modifier.height(HOME_HEADER_HEIGHT)) }
-                    item(key = "hero") { HeroSection(group = heroGroup) }
+                    item(key = "hero") {
+                        if (heroGroup != null) {
+                            HeroSection(group = heroGroup)
+                        } else {
+                            Spacer(Modifier.height(topInset + HOME_HEADER_HEIGHT))
+                        }
+                    }
                     if (featured.isNotEmpty() || isAdmin) {
                         item(key = "featured") {
-                            Column {
+                            // Sits on the lower part of the hero picture.
+                            Column(if (heroGroup != null) Modifier.pullUp(36.dp) else Modifier) {
                                 if (isAdmin) {
                                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                                         AdminHomeEditButton("Edit featured", onEditFeatured)
@@ -303,11 +352,28 @@ fun HomeScreen(
             }
         }
 
+        // One band behind the whole header, only once the picture has scrolled away.
+        if (overHero && scrolled > 0f) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(topInset + HOME_HEADER_HEIGHT + 12.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            0f to look.bg.copy(alpha = 0.94f * scrolled),
+                            0.85f to look.bg.copy(alpha = 0.90f * scrolled),
+                            1f to look.bg.copy(alpha = 0f)
+                        )
+                    )
+            )
+        }
+
         if (showCached || state is ChannelState.Ready) {
             CategoryRow(
                 CATEGORIES,
                 category,
-                Modifier.align(Alignment.TopCenter).padding(top = CATEGORY_BAR_TOP)
+                Modifier.align(Alignment.TopCenter).padding(top = topInset + CATEGORY_BAR_TOP),
+                color = lerp(Color.White, look.text, scrolled)
             ) {
                 // Without internet the saved page cannot be filtered.
                 if (showCached) {
@@ -324,7 +390,7 @@ fun HomeScreen(
             onRefresh = { if (online) load() else blocked() },
             onOpenSearch = { if (showCached) blocked() else onOpenSearch() },
             backdrop = topBackdrop,
-            modifier = Modifier.align(Alignment.TopCenter)
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset)
         )
 
         // Below Search and Refresh, above All / Series / Movies / FanDub.
@@ -336,7 +402,7 @@ fun HomeScreen(
                 fontSize = 12.sp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 56.dp)
+                    .padding(top = topInset + 56.dp)
                     .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(LocalAppLook.current.scaled(10.dp)))
                     .padding(horizontal = 10.dp, vertical = 2.dp)
             )
@@ -373,7 +439,11 @@ private fun HomeTopBar(
     onRefresh: () -> Unit,
     onOpenSearch: () -> Unit,
     backdrop: LiquidBackdrop,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Status bar height: the hero picture goes behind it.
+    topInset: Dp = 0.dp,
+    // True while the big player hides this page.
+    covered: Boolean = false
 ) {
     val look = LocalAppLook.current
     val liquid = liquidGlassActive()
@@ -429,5 +499,14 @@ private fun HomeTopBar(
             Spacer(Modifier.width(10.dp))
             Text("Search", color = Color.White.copy(alpha = 0.85f), fontSize = 15.sp)
         }
+    }
+}
+
+/** Draws the item higher than its place, over the one before it. */
+private fun Modifier.pullUp(by: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    val shift = by.roundToPx()
+    layout(placeable.width, (placeable.height - shift).coerceAtLeast(0)) {
+        placeable.place(0, -shift)
     }
 }
