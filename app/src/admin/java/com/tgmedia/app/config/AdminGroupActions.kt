@@ -461,16 +461,34 @@ object QualityAdmin {
         com.tgmedia.app.telegram.TelegramAuth.request(TdApi.GetMessages(chatId, wanted.toLongArray())) { r ->
             val found = (r as? TdApi.Messages)?.messages?.mapNotNull { m ->
                 val video = (m?.content as? TdApi.MessageVideo)?.video ?: return@mapNotNull null
-                // The shorter side names the quality, so portrait videos work too.
-                val side = minOf(video.width, video.height)
+                val side = standardSide(video.width, video.height)
                 com.tgmedia.app.series.QualityVariant(m.id, side.toString() + "p", side)
             } ?: emptyList()
             if (found.size != wanted.size) {
                 toast(context, "Select videos only, then try again.")
             } else {
-                save(context, main, old + found)
+                // Two files of the same size get "720p", "720p (2)". The admin can rename them.
+                val used = old.map { it.label }.toMutableSet()
+                val named = found.map { v ->
+                    var label = v.label
+                    var n = 2
+                    while (!used.add(label)) label = v.label + " (" + n++ + ")"
+                    v.copy(label = label)
+                }
+                save(context, main, old + named)
             }
         }
+    }
+
+    /**
+     * The usual name of a video size. Either side may reach it, so a wide 1920x800 film is
+     * 1080p and portrait videos work too. Sizes within 8% count.
+     */
+    private fun standardSide(width: Int, height: Int): Int {
+        val short = minOf(width, height)
+        val long = maxOf(width, height)
+        val tiers = listOf(2160 to 3840, 1440 to 2560, 1080 to 1920, 720 to 1280, 480 to 854, 360 to 640, 240 to 426, 144 to 256)
+        return tiers.firstOrNull { (s, l) -> short >= s * 0.92 || long >= l * 0.92 }?.first ?: short
     }
 
     /** False when the names are not usable, so nothing was sent. */
