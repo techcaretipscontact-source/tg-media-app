@@ -94,9 +94,9 @@ fun DownloadingPanel(onOpenDownloads: () -> Unit, modifier: Modifier = Modifier)
                 .align(Alignment.BottomCenter)
                 .padding(16.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(LocalAppLook.current.scaled(20.dp)))
                 .background(if (look.solid) look.solidCard else look.solidCard.copy(alpha = 0.90f))
-                .glassGloss(20.dp)
+                .glassGloss(LocalAppLook.current.scaled(20.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
