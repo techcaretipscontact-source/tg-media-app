@@ -1,5 +1,7 @@
 package com.tgmedia.app.ui.theme
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Shapes
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -34,13 +36,29 @@ class AppLook(
     val radius: Dp,
     val glassAlpha: Float,
     val glassEdge: Float,
-    val ringStrength: Float,
+    // Set by the texture: how the lens blurs and bends, and how strong the shine is.
+    val blur: Dp,
+    val bend: Dp,
+    val bezel: Dp,
+    val shine: Float,
+    val tintStrength: Float,
     val wobble: Float,
     val bounceMul: Float,
     val damping: Float
-)
+) {
+    /** A fixed corner size, following the Corner radius setting. Medium leaves it as it is. */
+    fun scaled(base: Dp): Dp = base * (radius.value / 20f)
+}
 
-private class StyleParams(val alpha: Float, val edge: Float, val ring: Boolean)
+private class TextureParams(
+    val alpha: Float,
+    val edge: Float,
+    val shine: Float,
+    val blur: Dp,
+    val bend: Dp,
+    val bezel: Dp,
+    val tint: Float
+)
 
 fun buildLook(s: ThemeSettings): AppLook {
     val light = s.mode == ThemeMode.Light
@@ -66,15 +84,13 @@ fun buildLook(s: ThemeSettings): AppLook {
         CornerStyle.Round -> 30.dp
     }
 
-    val style = when (s.glassStyle) {
-        GlassStyle.IOS -> StyleParams(0.18f, 0.35f, false)
-        GlassStyle.OriginOS -> StyleParams(0.12f, 0.40f, true)
-        GlassStyle.HyperOS -> StyleParams(0.26f, 0.22f, false)
-    }
     val texture = when (s.texture) {
-        Texture.Realistic -> 1f
-        Texture.Natural -> 0.7f
-        Texture.Soft -> 0.45f
+        // Clear glass: little blur, strong bending, bright shine.
+        Texture.Realistic -> TextureParams(0.85f, 1.15f, 1.3f, 2.dp, 12.dp, 14.dp, 0.85f)
+        // In between.
+        Texture.Natural -> TextureParams(1.15f, 0.8f, 0.75f, 9.dp, 6.dp, 12.dp, 1.05f)
+        // Frosted glass: heavy blur, almost no bending or shine.
+        Texture.Soft -> TextureParams(1.6f, 0.4f, 0.25f, 20.dp, 1.dp, 8.dp, 1.25f)
     }
     val alphaMul = when (s.mode) {
         ThemeMode.Light -> 2.6f
@@ -86,9 +102,8 @@ fun buildLook(s: ThemeSettings): AppLook {
         ThemeMode.Dark -> 0.55f
         ThemeMode.Amoled -> 0.75f
     }
-    val glassAlpha = (style.alpha * alphaMul).coerceAtMost(1f)
-    val glassEdge = (style.edge * (0.6f + 0.4f * texture) * edgeMul).coerceAtMost(0.9f)
-    val ringStrength = if (style.ring) texture else 0f
+    val glassAlpha = (0.18f * texture.alpha * alphaMul).coerceAtMost(1f)
+    val glassEdge = (0.35f * texture.edge * edgeMul).coerceAtMost(0.9f)
 
     val level = s.bounceLevel.coerceIn(0, 5)
     val bounceMul = BOUNCE_WOBBLE[level]
@@ -107,7 +122,11 @@ fun buildLook(s: ThemeSettings): AppLook {
         radius = radius,
         glassAlpha = glassAlpha,
         glassEdge = glassEdge,
-        ringStrength = ringStrength,
+        blur = texture.blur,
+        bend = texture.bend,
+        bezel = texture.bezel,
+        shine = texture.shine,
+        tintStrength = texture.tint,
         wobble = wobble,
         bounceMul = bounceMul,
         damping = springDamping(s)
@@ -177,6 +196,11 @@ fun TGMediaTheme(content: @Composable () -> Unit) {
     }
 
     CompositionLocalProvider(LocalAppLook provides look) {
-        MaterialTheme(colorScheme = scheme, content = content)
+        // Menus and dialogs follow the Corner radius setting too.
+        val shapes = Shapes(
+            extraSmall = RoundedCornerShape(look.scaled(8.dp)),
+            extraLarge = RoundedCornerShape(look.scaled(28.dp))
+        )
+        MaterialTheme(colorScheme = scheme, shapes = shapes, content = content)
     }
 }
