@@ -75,11 +75,11 @@ internal fun DrawScope.drawOutsideShadow(
         addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radiusPx, radiusPx)))
     }
     clipPath(hole, clipOp = ClipOp.Difference) {
-        val steps = 8
+        val steps = 4
         for (i in steps downTo 1) {
             val grow = blurPx * (i / steps.toFloat())
             drawRoundRect(
-                color = color.copy(alpha = color.alpha / 4f),
+                color = color.copy(alpha = color.alpha / 2f),
                 topLeft = Offset(-grow, -grow + offsetYPx),
                 size = Size(size.width + grow * 2f, size.height + grow * 2f),
                 cornerRadius = CornerRadius(radiusPx + grow, radiusPx + grow)
