@@ -694,11 +694,11 @@ object DownloadManager {
         var existing = _entries.value.firstOrNull { it.messageId == messageId }
             ?: _entries.value.firstOrNull { it.videoId == mainId }
         // An unfinished download in another quality gives way to the one picked now.
+        var replaced: DownloadEntry? = null
         if (existing != null && existing.messageId != messageId && existing.state != DownloadState.Done &&
             existing.state != DownloadState.Running && existing.state != DownloadState.Queued
         ) {
-            val old = existing.messageId
-            removeWhere { it.messageId == old }
+            replaced = existing
             existing = null
         }
         if (existing != null) {
@@ -712,9 +712,11 @@ object DownloadManager {
             }
         }
         val neededBytes = maxOf(sizeBytes, known.sizeBytes)
-        if (neededBytes > 0L && freeBytes() < neededBytes + SPACE_MARGIN_BYTES) {
+        if (neededBytes > 0L && freeBytes() + (replaced?.downloadedBytes ?: 0L) < neededBytes + SPACE_MARGIN_BYTES) {
             return EnqueueResult.NotEnoughSpace
         }
+        // Removed only now that the new download is sure to be added.
+        replaced?.let { old -> removeWhere { it.messageId == old.messageId } }
         val group = SeriesRepository.series.value.firstOrNull { it.episodeIds.contains(mainId) }
         val nextState = DownloadState.Queued
         val entry = DownloadEntry(
