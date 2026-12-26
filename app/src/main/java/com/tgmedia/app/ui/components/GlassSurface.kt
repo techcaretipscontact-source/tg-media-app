@@ -27,12 +27,7 @@ import com.tgmedia.app.ui.theme.LocalAppLook
  * so text and icons inside can never pick up stray boxes.
  */
 @Composable
-fun Modifier.glassSurface(cornerRadius: Dp, elevated: Boolean = true): Modifier =
-    glassSurfaceGlow(cornerRadius, elevated, null)
-
-/** Same surface, and it also paints the finger glow while glowKey owns it. */
-@Composable
-fun Modifier.glassSurfaceGlow(cornerRadius: Dp, elevated: Boolean = true, glowKey: Any?): Modifier {
+fun Modifier.glassSurface(cornerRadius: Dp, elevated: Boolean = true): Modifier {
     val look = LocalAppLook.current
     return this.drawBehind {
         val radiusPx = cornerRadius.toPx().coerceAtMost(size.minDimension / 2f)
@@ -46,7 +41,7 @@ fun Modifier.glassSurfaceGlow(cornerRadius: Dp, elevated: Boolean = true, glowKe
         if (look.solid) {
             drawSolid(look, radiusPx)
         } else {
-            drawGlass(look, radiusPx, glowKey)
+            drawGlass(look, radiusPx)
         }
     }
 }
@@ -105,7 +100,7 @@ private fun DrawScope.drawSolid(look: AppLook, radiusPx: Float) {
     insetStroke(SolidColor(look.text.copy(alpha = 0.08f)), 1.dp.toPx(), radiusPx)
 }
 
-private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float, glowKey: Any?) {
+private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float) {
     val cr = CornerRadius(radiusPx, radiusPx)
     val edgeBase = if (look.isLight) Color.Black else Color.White
     // Gradients fade to a transparent version of the same color, never to black.
@@ -128,35 +123,12 @@ private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float, glowKey: Any?) {
     // soft light over the top 40 percent
     drawRoundRect(
         brush = Brush.verticalGradient(
-            colors = listOf(Color.White.copy(alpha = 0.2f), clear),
+            colors = listOf(Color.White.copy(alpha = 0.2f * look.shine), clear),
             startY = 0f,
             endY = size.height * 0.4f
         ),
         cornerRadius = cr
     )
-
-    // finger glow: one soft white light that follows the touch, only inside this surface
-    if (glowKey != null && look.settings.glow && GlowState.owner === glowKey) {
-        val a = GlowState.alpha.value
-        if (a > 0.01f) {
-            val clipShape = Path().apply {
-                addRoundRect(RoundRect(0f, 0f, size.width, size.height, cr))
-            }
-            val center = Offset(GlowState.x, GlowState.y)
-            val glowRadius = 130.dp.toPx()
-            clipPath(clipShape) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.34f * a), Color.White.copy(alpha = 0f)),
-                        center = center,
-                        radius = glowRadius
-                    ),
-                    radius = glowRadius,
-                    center = center
-                )
-            }
-        }
-    }
 
     // thin edge
     insetStroke(SolidColor(edgeBase.copy(alpha = look.glassEdge)), 1.dp.toPx(), radiusPx)
@@ -164,7 +136,7 @@ private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float, glowKey: Any?) {
     // highlight on the upper edge
     insetStroke(
         Brush.verticalGradient(
-            colors = listOf(Color.White.copy(alpha = 0.55f), clear),
+            colors = listOf(Color.White.copy(alpha = (0.55f * look.shine).coerceAtMost(1f)), clear),
             startY = 0f,
             endY = size.height * 0.2f
         ),
@@ -172,31 +144,13 @@ private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float, glowKey: Any?) {
         radiusPx
     )
 
-    // gradient ring (OriginOS)
-    if (look.ringStrength > 0f) {
-        val rs = look.ringStrength
-        insetStroke(
-            Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.8f * rs),
-                    Color.White.copy(alpha = 0.1f * rs),
-                    Color.White.copy(alpha = 0.5f * rs)
-                ),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height)
-            ),
-            1.5.dp.toPx(),
-            radiusPx
-        )
-    }
-
     // thick, rounded liquid edge
     if (look.settings.liquid) {
         val darkAlpha = if (look.isLight) 0.10f else 0.25f
         insetStroke(
             Brush.linearGradient(
                 colors = listOf(
-                    Color.White.copy(alpha = 0.35f),
+                    Color.White.copy(alpha = 0.35f * look.shine),
                     clear,
                     Color.Black.copy(alpha = darkAlpha)
                 ),
