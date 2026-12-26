@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.tgmedia.app.config.MediaOverride
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class QualityVariant(
     val messageId: Long,
@@ -20,7 +23,64 @@ object QualityStore {
         private set
     private var mains by mutableStateOf<Map<Long, Long>>(emptyMap())
 
-    fun replaceAll(map: Map<Long, List<QualityVariant>>) {
+    private const val LINKS = "quality_links"
+    private var appContext: Context? = null
+
+    /** Reads the links saved last time, so copies stay hidden before the config channel has loaded. */
+    fun init(context: Context) {
+        if (appContext != null) return
+        val app = context.applicationContext
+        appContext = app
+        val raw = app.getSharedPreferences(LINKS, Context.MODE_PRIVATE).getString("sets", null) ?: return
+        runCatching {
+            val o = JSONObject(raw)
+            val map = HashMap<Long, List<QualityVariant>>()
+            for (key in o.keys()) {
+                val arr = o.getJSONArray(key)
+                map[key.toLong()] = (0 until arr.length()).map {
+                    val v = arr.getJSONObject(it)
+                    QualityVariant(v.getLong("id"), v.getString("q"), v.getInt("h"))
+                }
+            }
+            apply(map)
+        }
+    }
+
+    /** [save] is false for a partly loaded config, which must not replace the saved links. */
+    fun replaceAll(map: Map<Long, List<QualityVariant>>, save: Boolean = true) {
+        apply(map)
+        if (!save) return
+        val o = JSONObject()
+        for ((main, list) in sets) {
+            val arr = JSONArray()
+            list.forEach { arr.put(JSONObject().put("id", it.messageId).put("q", it.label).put("h", it.height)) }
+            o.put(main.toString(), arr)
+        }
+        appContext?.getSharedPreferences(LINKS, Context.MODE_PRIVATE)?.edit()?.putString("sets", o.toString())?.apply()
+    }
+
+    /** A main video with no custom title or picture of its own takes the one set on a copy. */
+    fun withCopies(raw: Map<Long, MediaOverride>): Map<Long, MediaOverride> {
+        val out = HashMap(raw)
+        for ((main, list) in sets) {
+            for (v in list) {
+                val copy = raw[v.messageId] ?: continue
+                if (v.messageId == main) continue
+                val cur = out[main]
+                out[main] = if (cur == null) copy else {
+                    val keepPicture = cur.thumbnailFileId != 0 || cur.thumbCleared
+                    MediaOverride(
+                        title = cur.title ?: copy.title,
+                        thumbnailFileId = if (keepPicture) cur.thumbnailFileId else copy.thumbnailFileId,
+                        thumbCleared = if (keepPicture) cur.thumbCleared else copy.thumbCleared
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    private fun apply(map: Map<Long, List<QualityVariant>>) {
         val clean = map.filterValues { it.size > 1 }
         sets = clean
         mains = clean.flatMap { (main, list) -> list.map { it.messageId to main } }
