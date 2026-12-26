@@ -108,9 +108,6 @@ fun TabBar(
     var held by remember { mutableStateOf(false) }
     val liquid = backdrop != null && liquidGlassActive()
     val iconsLayer = rememberGraphicsLayer()
-    val glowKey = remember { Any() }
-    val glowScope = rememberCoroutineScope()
-    val glowOn = look.settings.glow && !look.solid && !reduceMotion
 
     val heldAmount by animateFloatAsState(
         targetValue = if (held) 1f else 0f,
@@ -178,7 +175,7 @@ fun TabBar(
                 }
                 .liquidGlass(backdrop, BAR_H / 2)
         } else {
-            Modifier.glassSurfaceGlow(look.radius + 6.dp, true, glowKey)
+            Modifier.glassSurface(look.radius + 6.dp, true)
         }
 
         Box(
@@ -194,9 +191,6 @@ fun TabBar(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         held = true
-                        if (glowOn) {
-                            glowScope.launch { GlowState.show(glowKey, down.position.x, down.position.y) }
-                        }
 
                         // Only the bubble follows the finger. The page changes once, on release,
                         // so sliding stays smooth.
@@ -229,7 +223,6 @@ fun TabBar(
                                         gestureScope.launch { pillScaleX.snapTo(1f + stretch) }
                                         gestureScope.launch { pillScaleY.snapTo(1f - stretch * 0.4f) }
                                     }
-                                    GlowState.move(glowKey, change.position.x, change.position.y)
                                 }
                             }
                         }
@@ -242,9 +235,6 @@ fun TabBar(
                         gestureScope.launch { pillScaleX.animateTo(1f, spring(dampingRatio = 0.5f)) }
                         gestureScope.launch { pillScaleY.animateTo(1f, spring(dampingRatio = 0.5f)) }
                         currentOnSelect(tabs[index])
-                        if (glowOn) {
-                            glowScope.launch { GlowState.release(glowKey) }
-                        }
                     }
                 }
         ) {
