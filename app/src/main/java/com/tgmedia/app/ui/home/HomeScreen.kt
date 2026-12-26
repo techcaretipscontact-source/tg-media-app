@@ -234,14 +234,8 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxSize().liquidBackdropSource(topBackdrop).rubberBand(),
                     contentPadding = PaddingValues(bottom = 110.dp)
                 ) {
-                    item(key = "hero") {
-                        HeroSection(group = heroGroup) { color ->
-                            CategoryRow(CATEGORIES, category, color) {
-                                category = it
-                                activeIndex = 0
-                            }
-                        }
-                    }
+                    item(key = "header") { Spacer(Modifier.height(HOME_HEADER_HEIGHT)) }
+                    item(key = "hero") { HeroSection(group = heroGroup) }
                     if (featured.isNotEmpty() || isAdmin) {
                         item(key = "featured") {
                             Column {
@@ -309,6 +303,22 @@ fun HomeScreen(
             }
         }
 
+        if (showCached || state is ChannelState.Ready) {
+            CategoryRow(
+                CATEGORIES,
+                category,
+                Modifier.align(Alignment.TopCenter).padding(top = CATEGORY_BAR_TOP)
+            ) {
+                // Without internet the saved page cannot be filtered.
+                if (showCached) {
+                    blocked()
+                } else {
+                    category = it
+                    activeIndex = 0
+                }
+            }
+        }
+
         HomeTopBar(
             refreshing = online && percent != null,
             onRefresh = { if (online) load() else blocked() },
@@ -326,7 +336,7 @@ fun HomeScreen(
                 fontSize = 12.sp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 60.dp)
+                    .padding(top = 56.dp)
                     .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(LocalAppLook.current.scaled(10.dp)))
                     .padding(horizontal = 10.dp, vertical = 2.dp)
             )
