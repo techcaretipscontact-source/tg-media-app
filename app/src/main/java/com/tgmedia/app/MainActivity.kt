@@ -1,5 +1,7 @@
 package com.tgmedia.app
 
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.geometry.Offset
@@ -270,6 +272,9 @@ class MainActivity : ComponentActivity() {
                             if (previous != null && previous.isPlayer()) player = previous else closing = true
                         }
                         val fullPlayer = player != null && !mini
+                        // Home draws behind the status bar; every other page starts below it.
+                        val topInset = padding.calculateTopPadding()
+                        val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
                         val miniSpace = if (mini && !floating) MINI_HEIGHT + 8.dp else 0.dp
 
                         // The floating screen moves between the top buttons and the tab bar.
@@ -277,7 +282,7 @@ class MainActivity : ComponentActivity() {
                         val floatW = with(density) { FLOAT_WIDTH.toPx() }
                         val floatH = with(density) { FLOAT_HEIGHT.toPx() }
                         val edge = with(density) { 4.dp.toPx() }
-                        val topLimit = with(density) { 64.dp.toPx() }
+                        val topLimit = with(density) { (topInset + 64.dp).toPx() }
                         val tabHeight = with(density) { 64.dp.toPx() }
                         fun inside(p: Offset, lowest: Float): Offset = Offset(
                             p.x.coerceIn(edge, (areaSize.width - floatW - edge).coerceAtLeast(edge)),
@@ -326,7 +331,11 @@ class MainActivity : ComponentActivity() {
                         val noBand = liquidActive || (!look.solid && look.settings.lite)
 
                         Box(
-                            modifier = Modifier.fillMaxSize().padding(padding).onGloballyPositioned {
+                            modifier = Modifier.fillMaxSize().padding(
+                                start = padding.calculateStartPadding(direction),
+                                end = padding.calculateEndPadding(direction),
+                                bottom = padding.calculateBottomPadding()
+                            ).onGloballyPositioned {
                                 areaOrigin = it.positionInWindow()
                                 areaSize = it.size
                             }
@@ -338,6 +347,7 @@ class MainActivity : ComponentActivity() {
                                 label = "screen"
                             ) { s ->
                                 val bottom = Modifier.padding(
+                                    top = if (s is Screen.Home) 0.dp else topInset,
                                     bottom = s.bottomSpace() + miniSpace +
                                         (if (mini && !floating && s.barHidden()) 8.dp else 0.dp)
                                 )
@@ -350,6 +360,8 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onEditFeatured = { screen = Screen.EditFeatured },
                                         onEditLatest = { screen = Screen.EditLatest },
+                                        topInset = topInset,
+                                        covered = fullPlayer,
                                         modifier = bottom
                                     )
                                     is Screen.Search -> SearchScreen(
@@ -454,6 +466,8 @@ class MainActivity : ComponentActivity() {
                                             .graphicsLayer { translationY = enter.value * size.height }
                                             // Blocks touches from reaching the page underneath.
                                             .pointerInput(Unit) {}
+                                            .background(look.bg)
+                                            .padding(top = topInset)
                                     }
                                     Box(modifier = place.zIndex(2f)) {
                                         when (active) {
