@@ -491,7 +491,7 @@ fun StreamingPlayerScreen(
             .graphicsLayer { translationY = dragY.value }
             // Glass rim on the mini player.
             .then(
-                if (minimized && !floating && !look.solid) Modifier.glassSurface(14.dp, elevated = true) else Modifier
+                if (minimized && !floating && !look.solid) Modifier.glassSurface(LocalAppLook.current.scaled(14.dp), elevated = true) else Modifier
             )
             .background(
                 when {
@@ -1066,7 +1066,7 @@ private fun SuggestionPosterCard(group: SeriesGroup, modifier: Modifier = Modifi
             fileId = cover.fileId,
             modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f),
             targetPx = 400,
-            corner = 14.dp
+            corner = LocalAppLook.current.scaled(14.dp)
         )
         Spacer(Modifier.height(6.dp))
         Text(
