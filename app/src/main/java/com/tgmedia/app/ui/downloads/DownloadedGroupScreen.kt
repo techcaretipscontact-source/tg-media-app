@@ -48,9 +48,11 @@ import com.tgmedia.app.downloads.toMediaItem
 import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.telegram.MediaItem
 import com.tgmedia.app.ui.components.ScreenTopBar
-import com.tgmedia.app.ui.components.TouchKind
-import com.tgmedia.app.ui.components.glassPressable
 import com.tgmedia.app.ui.components.pressable
+import com.tgmedia.app.ui.components.pressableTile
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Checkbox
 import com.tgmedia.app.ui.components.rubberBand
 import com.tgmedia.app.ui.theme.LocalAppLook
 
@@ -73,6 +75,18 @@ fun DownloadedGroupScreen(
     // Phase 3: Delete on a saved episode now asks first; this holds which one, if any.
     var confirmDeleteFor by remember { mutableStateOf<Int?>(null) }
 
+    // Multiple select: the picked episodes, by their row id.
+    var selecting by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf(emptySet<Long>()) }
+    var confirmPicked by remember { mutableStateOf(false) }
+    // Only rows that still exist count.
+    val chosen = picked.filter { id -> rows.any { it.messageId == id } }.toSet()
+    fun stopSelecting() {
+        selecting = false
+        picked = emptySet()
+    }
+    BackHandler(enabled = selecting) { stopSelecting() }
+
     LaunchedEffect(rows.isEmpty()) {
         if (rows.isEmpty()) {
             onBack()
@@ -82,7 +96,25 @@ fun DownloadedGroupScreen(
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(8.dp))
         ScreenTopBar(title = title, onBack = onBack)
-        Spacer(Modifier.height(12.dp))
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (selecting) {
+                Text(
+                    chosen.size.toString() + " selected",
+                    color = look.text,
+                    fontSize = 14.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                val all = chosen.size == rows.size
+                TextButton(onClick = {
+                    picked = if (all) emptySet() else rows.map { it.messageId }.toSet()
+                }) { Text(if (all) "Deselect All" else "Select All") }
+                TextButton(enabled = chosen.isNotEmpty(), onClick = { confirmPicked = true }) { Text("Delete") }
+                TextButton(onClick = { stopSelecting() }) { Text("Cancel") }
+            } else {
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { selecting = true }) { Text("Select") }
+            }
+        }
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth().rubberBand(),
@@ -90,11 +122,39 @@ fun DownloadedGroupScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             itemsIndexed(rows, key = { _, e -> "r_" + e.messageId }) { index, entry ->
-                EpisodeRow(entry, nameOf(entry), onDelete = { confirmDeleteFor = entry.fileId }) {
-                    onPlay(rows.map { it.toMediaItem().copy(caption = nameOf(it)) }, index, title)
+                EpisodeRow(
+                    entry = entry,
+                    name = nameOf(entry),
+                    selecting = selecting,
+                    selected = entry.messageId in chosen,
+                    onDelete = { confirmDeleteFor = entry.fileId }
+                ) {
+                    if (selecting) {
+                        picked = if (entry.messageId in picked) picked - entry.messageId else picked + entry.messageId
+                    } else {
+                        onPlay(rows.map { it.toMediaItem().copy(caption = nameOf(it)) }, index, title)
+                    }
                 }
             }
         }
+    }
+
+    if (confirmPicked) {
+        AlertDialog(
+            onDismissRequest = { confirmPicked = false },
+            title = { Text("Delete " + chosen.size + " video(s)?") },
+            text = { Text("The saved videos will be removed from this phone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    DownloadManager.removeMessages(chosen)
+                    confirmPicked = false
+                    stopSelecting()
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmPicked = false }) { Text("Cancel") }
+            }
+        )
     }
 
     val pendingDeleteId = confirmDeleteFor
@@ -117,12 +177,22 @@ fun DownloadedGroupScreen(
 }
 
 @Composable
-private fun EpisodeRow(entry: DownloadEntry, name: String, onDelete: () -> Unit, onPlay: () -> Unit) {
+private fun EpisodeRow(
+    entry: DownloadEntry,
+    name: String,
+    selecting: Boolean,
+    selected: Boolean,
+    onDelete: () -> Unit,
+    onClick: () -> Unit
+) {
     val look = LocalAppLook.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .glassPressable(look.radius, TouchKind.Card, onClick = onPlay)
+            .pressableTile(onClick = onClick)
+            .clip(RoundedCornerShape(look.radius))
+            // A plain fill only, with no outline. A picked row is tinted.
+            .background(if (selected) look.accent.copy(alpha = 0.18f) else look.text.copy(alpha = 0.05f))
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -142,15 +212,19 @@ private fun EpisodeRow(entry: DownloadEntry, name: String, onDelete: () -> Unit,
             }
         }
         Spacer(Modifier.width(8.dp))
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .pressable(onClick = onDelete)
-                .clip(CircleShape)
-                .background(look.text.copy(alpha = 0.10f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = look.text, modifier = Modifier.size(20.dp))
+        if (selecting) {
+            Checkbox(checked = selected, onCheckedChange = { onClick() })
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .pressable(onClick = onDelete)
+                    .clip(CircleShape)
+                    .background(look.text.copy(alpha = 0.10f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = look.text, modifier = Modifier.size(20.dp))
+            }
         }
     }
 }
