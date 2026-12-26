@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.player
 
+import com.tgmedia.app.ui.nameLines
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -666,7 +667,7 @@ fun StreamingPlayerScreen(
                                 title,
                                 color = Color.White,
                                 style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
+                                maxLines = nameLines(1),
                                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
                             )
                             if (adminMenuSlot != null) {
@@ -924,7 +925,7 @@ fun StreamingPlayerScreen(
                                     color = look.text,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 2,
+                                    maxLines = nameLines(2),
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -1069,7 +1070,7 @@ private fun SuggestionPosterCard(group: SeriesGroup, modifier: Modifier = Modifi
             text = group.title,
             color = look.text,
             fontSize = 12.sp,
-            maxLines = 2,
+            maxLines = nameLines(2),
             overflow = TextOverflow.Ellipsis
         )
     }
