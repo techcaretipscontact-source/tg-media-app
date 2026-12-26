@@ -1,6 +1,7 @@
 package com.tgmedia.app.series
 
 import com.tgmedia.app.BuildConfig
+import com.tgmedia.app.config.ConfigRepository
 import com.tgmedia.app.telegram.TelegramAuth
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -149,9 +150,20 @@ object SeriesRepository {
         _badges.value = cur
     }
 
-    private fun finish(c: Collected) {
+    private fun finish(c: Collected, complete: Boolean = true) {
         // First, so groups and Home below point at main videos only.
-        QualityStore.replaceAll(c.qualities)
+        if (complete) {
+            QualityStore.replaceAll(c.qualities)
+        } else {
+            // Keep the saved links for anything the failed load did not reach.
+            QualityStore.replaceAll(QualityStore.sets + c.qualities, save = false)
+        }
+        ConfigRepository.applyQualities()
+        // A main video with no number of its own takes the one set on a copy.
+        for ((main, list) in QualityStore.sets) {
+            if (c.badges.containsKey(main)) continue
+            list.firstNotNullOfOrNull { c.badges[it.messageId] }?.let { c.badges[main] = it }
+        }
         val result = ArrayList<SeriesGroup>()
         for ((sid, a) in c.groups) {
             val t = a.title
@@ -182,7 +194,7 @@ object SeriesRepository {
         TelegramAuth.request(query) { r ->
             if (r !is TdApi.Messages) {
                 // A failed page must not wipe what is already on screen.
-                if (_series.value.isEmpty()) finish(c)
+                if (_series.value.isEmpty()) finish(c, complete = false)
                 onDone(false)
                 return@request
             }
