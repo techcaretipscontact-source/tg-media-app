@@ -363,9 +363,12 @@ fun StreamingPlayerScreen(
         }
     }
 
+    val floatingNow by rememberUpdatedState(floating)
     LaunchedEffect(exoPlayer) {
         while (true) {
             delay(500)
+            // Nothing shows the time while the controls are hidden, so do not redraw for it.
+            if (!controlsVisible && !floatingNow) continue
             if (!isDraggingSeek) {
                 positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 durationMs = exoPlayer.duration.coerceAtLeast(0L)
