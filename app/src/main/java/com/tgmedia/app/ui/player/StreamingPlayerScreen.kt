@@ -847,7 +847,7 @@ fun StreamingPlayerScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Continue Play?", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                            Text("Play Now?", color = Color.White, style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.height(16.dp))
                             Row(
                                 modifier = Modifier
