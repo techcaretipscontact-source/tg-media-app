@@ -130,8 +130,8 @@ sealed class Screen {
 private fun Screen.isPlayer(): Boolean =
     this is Screen.Stream || this is Screen.SaveOffline || this is Screen.Watch
 
-/** The tab bar hides on Search (and under the full player). */
-private fun Screen.barHidden(): Boolean = this is Screen.Search
+/** The tab bar hides on Search and inside a downloaded group (and under the full player). */
+private fun Screen.barHidden(): Boolean = this is Screen.Search || this is Screen.DownloadedGroup
 
 private fun Screen.tab(): MainTab = when (this) {
     is Screen.Downloads -> MainTab.Download
@@ -166,6 +166,7 @@ private fun Screen.bottomSpace(): Dp = when (this) {
     is Screen.SaveOffline -> 0.dp
     is Screen.Watch -> 0.dp
     is Screen.Search -> 0.dp
+    is Screen.DownloadedGroup -> 0.dp
     else -> 76.dp
 }
 
@@ -335,7 +336,7 @@ class MainActivity : ComponentActivity() {
                             ) { s ->
                                 val bottom = Modifier.padding(
                                     bottom = s.bottomSpace() + miniSpace +
-                                        (if (mini && !floating && s is Screen.Search) 8.dp else 0.dp)
+                                        (if (mini && !floating && s.barHidden()) 8.dp else 0.dp)
                                 )
                                 when (s) {
                                     is Screen.Home -> HomeScreen(
