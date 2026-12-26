@@ -1,5 +1,6 @@
 package com.tgmedia.app.config
 
+import com.tgmedia.app.ui.theme.LocalAppLook
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -150,7 +151,7 @@ private fun EditDialog(messageId: Long, currentTitle: String, onDismiss: () -> U
                     Box(
                         modifier = Modifier
                             .size(72.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(LocalAppLook.current.scaled(8.dp)))
                             .background(MaterialTheme.colorScheme.surfaceVariant)
                     ) {
                         val b = preview
