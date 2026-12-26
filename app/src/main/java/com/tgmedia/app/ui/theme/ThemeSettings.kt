@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode { Light, Dark, Amoled }
 enum class SurfaceMode { Glass, Solid }
-enum class GlassStyle { IOS, OriginOS, HyperOS }
 enum class Texture { Realistic, Natural, Soft }
 enum class CornerStyle { Sharp, Medium, Round }
 
@@ -30,10 +29,8 @@ data class ThemeSettings(
     val mode: ThemeMode = ThemeMode.Dark,
     val accent: Int = 0xFF4F8BFF.toInt(),
     val surface: SurfaceMode = SurfaceMode.Glass,
-    val glassStyle: GlassStyle = GlassStyle.IOS,
     val texture: Texture = Texture.Realistic,
     val corner: CornerStyle = CornerStyle.Medium,
-    val glow: Boolean = true,
     val liquid: Boolean = true,
     val lite: Boolean = false,
     val bounce: Boolean = true,
@@ -74,10 +71,8 @@ object ThemeStore {
             mode = enumOf(p.getString("mode", null), d.mode),
             accent = p.getInt("accent", d.accent),
             surface = enumOf(p.getString("surface", null), d.surface),
-            glassStyle = enumOf(p.getString("glassStyle", null), d.glassStyle),
             texture = enumOf(p.getString("texture", null), d.texture),
             corner = enumOf(p.getString("corner", null), d.corner),
-            glow = p.getBoolean("glow", d.glow),
             liquid = p.getBoolean("liquid", d.liquid),
             lite = p.getBoolean("lite", d.lite),
             bounce = p.getBoolean("bounce", d.bounce),
@@ -93,10 +88,8 @@ object ThemeStore {
             .putString("mode", next.mode.name)
             .putInt("accent", next.accent)
             .putString("surface", next.surface.name)
-            .putString("glassStyle", next.glassStyle.name)
             .putString("texture", next.texture.name)
             .putString("corner", next.corner.name)
-            .putBoolean("glow", next.glow)
             .putBoolean("liquid", next.liquid)
             .putBoolean("lite", next.lite)
             .putBoolean("bounce", next.bounce)
