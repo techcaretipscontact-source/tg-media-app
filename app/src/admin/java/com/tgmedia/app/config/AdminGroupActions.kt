@@ -367,9 +367,20 @@ object SeriesAdmin {
         ConfigRepository.sendToConfig(inputText, onDone)
     }
 
-    private fun sendCover(sid: String, path: String, onDone: (Boolean, String?) -> Unit) {
+    fun removeHero(sid: String, onDone: (Boolean, String?) -> Unit) {
+        val json = JSONObject().put("type", "hero").put("sid", sid).put("clear", true)
+        sendText(json.toString(), onDone)
+    }
+
+    fun sendHero(sid: String, path: String, onDone: (Boolean, String?) -> Unit) =
+        sendPhoto("hero", sid, path, onDone)
+
+    private fun sendCover(sid: String, path: String, onDone: (Boolean, String?) -> Unit) =
+        sendPhoto("cover", sid, path, onDone)
+
+    private fun sendPhoto(type: String, sid: String, path: String, onDone: (Boolean, String?) -> Unit) {
         val json = JSONObject()
-        json.put("type", "cover")
+        json.put("type", type)
         json.put("sid", sid)
 
         val formatted = TdApi.FormattedText()
