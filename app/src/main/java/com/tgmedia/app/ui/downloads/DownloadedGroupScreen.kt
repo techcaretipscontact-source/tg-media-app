@@ -66,7 +66,7 @@ fun DownloadedGroupScreen(
     val series by SeriesRepository.series.collectAsState()
     val badges by SeriesRepository.badges.collectAsState()
     val overrides by ConfigRepository.overrides.collectAsState()
-    fun nameOf(e: DownloadEntry) = e.displayName(badges[e.messageId], overrides[e.messageId]?.title)
+    fun nameOf(e: DownloadEntry) = e.displayName(badges[e.videoId], overrides[e.videoId]?.title)
     val rows = groupEntries(groupKey, entries, series)
     val title = rows.firstOrNull()?.let { groupKeyFor(it, series).second } ?: "Downloads"
     // Phase 3: Delete on a saved episode now asks first; this holds which one, if any.
@@ -137,7 +137,7 @@ private fun EpisodeRow(entry: DownloadEntry, name: String, onDelete: () -> Unit,
                 overflow = TextOverflow.Ellipsis
             )
             if (entry.sizeBytes > 0L) {
-                Text(formatBytes(entry.sizeBytes), color = look.textSecondary, fontSize = 12.sp)
+                Text(listOfNotNull(entry.quality, formatBytes(entry.sizeBytes)).joinToString(" · "), color = look.textSecondary, fontSize = 12.sp)
             }
         }
         Spacer(Modifier.width(8.dp))
