@@ -37,13 +37,13 @@ import com.tgmedia.app.ui.theme.LocalAppLook
 
 /** Home with titles in their places and empty boxes instead of pictures. Every tap calls onTap. */
 @Composable
-fun CachedHomeList(home: CachedHome?, onTap: () -> Unit, modifier: Modifier = Modifier) {
+fun CachedHomeList(home: CachedHome?, onTap: () -> Unit, modifier: Modifier = Modifier, topInset: Dp = 0.dp) {
     val look = LocalAppLook.current
     LazyColumn(modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp)) {
         item {
             val hero = home?.featured?.firstOrNull()
-            Spacer(Modifier.height(HOME_HEADER_HEIGHT))
-            Box(modifier = Modifier.fillMaxWidth().height(if (hero != null) HERO_HEIGHT else 0.dp)) {
+            Spacer(Modifier.height(topInset + HOME_HEADER_HEIGHT))
+            Box(modifier = Modifier.fillMaxWidth().height(if (hero != null) 190.dp else 0.dp)) {
                 if (hero != null) {
                     Column(
                         modifier = Modifier.align(Alignment.BottomCenter)
