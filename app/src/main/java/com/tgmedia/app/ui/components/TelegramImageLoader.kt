@@ -34,7 +34,7 @@ object TelegramImageLoader {
         override fun sizeOf(key: Int, value: Bitmap): Int = value.byteCount
     }
 
-    private val gate = Semaphore(3)
+    private val gate = Semaphore(5)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inFlightLock = Any()
     private val inFlight = HashMap<String, Deferred<Bitmap?>>()
