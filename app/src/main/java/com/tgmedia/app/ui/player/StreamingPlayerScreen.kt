@@ -1,5 +1,12 @@
 package com.tgmedia.app.ui.player
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.media3.common.C
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
+import androidx.activity.ComponentActivity
 import com.tgmedia.app.ui.nameLines
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -319,6 +326,15 @@ fun StreamingPlayerScreen(
         val carriedPosition = before?.currentPosition
         val carriedPlay = before?.playWhenReady
         ExoPlayer.Builder(context).build().apply {
+            // Pause for calls and other apps' sound, and when headphones are pulled out.
+            setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                true
+            )
+            setHandleAudioBecomingNoisy(true)
             addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     isBuffering = state == Player.STATE_BUFFERING
@@ -377,6 +393,26 @@ fun StreamingPlayerScreen(
         }
     }
 
+    // Pause when the app leaves the screen (Home button, screen off).
+    DisposableEffect(exoPlayer) {
+        val lifecycle = (activity as? ComponentActivity)?.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) exoPlayer.pause()
+        }
+        lifecycle?.addObserver(observer)
+        onDispose { lifecycle?.removeObserver(observer) }
+    }
+
+    // A brightness set by swiping lasts only while the big player is open.
+    fun restoreBrightness() {
+        val win = activity?.window ?: return
+        val lp = win.attributes
+        lp.screenBrightness = -1f
+        win.attributes = lp
+    }
+    LaunchedEffect(minimized) { if (minimized) restoreBrightness() }
+    DisposableEffect(Unit) { onDispose { restoreBrightness() } }
+
     val floatingNow by rememberUpdatedState(floating)
     LaunchedEffect(exoPlayer) {
         while (true) {
@@ -410,6 +446,7 @@ fun StreamingPlayerScreen(
     }
 
     fun seekBy(deltaMs: Long) {
+        if (exoPlayer.duration <= 0L) return
         val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, exoPlayer.duration.coerceAtLeast(0L))
         exoPlayer.seekTo(target)
         positionMs = target
@@ -457,6 +494,7 @@ fun StreamingPlayerScreen(
     val look = LocalAppLook.current
     val latestOnMinimize by rememberUpdatedState(onMinimize)
     val latestOnClose by rememberUpdatedState(onClose)
+    val latestOnExpand by rememberUpdatedState(onExpand)
     LaunchedEffect(minimized) {
         if (minimized) settingsOpen = false
         dragY.snapTo(0f)
@@ -473,8 +511,8 @@ fun StreamingPlayerScreen(
                 }
             )
             // Outside graphicsLayer, so the finger position is not affected by the movement.
-            .pointerInput(minimized, portrait, floating) {
-                if (floating || (!minimized && !portrait)) return@pointerInput
+            .pointerInput(minimized, portrait, floating, settingsOpen) {
+                if (floating || settingsOpen || (!minimized && !portrait)) return@pointerInput
                 val videoHeight = 240.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -482,21 +520,24 @@ fun StreamingPlayerScreen(
                     if (!minimized && down.position.y > videoHeight) return@awaitEachGesture
                     var total = 0f
                     val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, over ->
-                        if (over > 0f) {
-                            change.consume()
-                            total = over
-                        }
+                        change.consume()
+                        total = over
                     } ?: return@awaitEachGesture
                     val finished = verticalDrag(start.id) { change ->
-                        total = (total + change.positionChange().y).coerceAtLeast(0f)
+                        total += change.positionChange().y
                         change.consume()
-                        val y = total
+                        // The player follows the finger downwards only.
+                        val y = total.coerceAtLeast(0f)
                         dragScope.launch { dragY.snapTo(y) }
                     }
                     // Mini player: it must travel its whole height, down past the top of the tab bar.
                     val needed = if (minimized) MINI_HEIGHT.toPx() else 110.dp.toPx()
                     if (finished && total >= needed) {
                         if (minimized) latestOnClose() else latestOnMinimize()
+                    } else if (finished && total <= -60.dp.toPx()) {
+                        // Up: mini player opens, the portrait player goes full screen.
+                        dragScope.launch { dragY.snapTo(0f) }
+                        if (minimized) latestOnExpand() else isFullscreen = true
                     } else {
                         dragScope.launch { dragY.animateTo(0f) }
                     }
@@ -544,6 +585,20 @@ fun StreamingPlayerScreen(
                         Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
                         Text(" Retry", color = Color.White)
                     }
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        TextButton(onClick = { if (isFullscreen) isFullscreen = false else onBack() }) {
+                            Text("Back", color = Color.White)
+                        }
+                        available.filter { it != chosen }.forEach { v ->
+                            TextButton(onClick = {
+                                preferred = v.height
+                                playerError = null
+                            }) { Text(v.label, color = Color.White) }
+                        }
+                        if (index < items.size - 1) {
+                            TextButton(onClick = { playEpisode(index + 1) }) { Text("Next", color = Color.White) }
+                        }
+                    }
                 }
             } else {
                 AndroidView(
@@ -583,13 +638,31 @@ fun StreamingPlayerScreen(
                                 }
                             )
                         }
-                        .pointerInput(isLocked, portrait) {
-                            // Brightness and volume swipes are landscape only.
-                            if (!isLocked && !portrait) {
+                        .pointerInput(isLocked, portrait, isFullscreen, settingsOpen) {
+                            // Landscape only: left third brightness, right third volume,
+                            // middle swipe down leaves full screen.
+                            if (!isLocked && !portrait && !settingsOpen) {
+                                // Swipes from the top or bottom edge belong to the system bars.
+                                val edge = 56.dp.toPx()
+                                var zone = 0
+                                var downBy = 0f
+                                fun finishDrag() {
+                                    brightnessHint = null
+                                    volumeHint = null
+                                    volumeAccum = 0f
+                                }
                                 detectVerticalDragGestures(
-                                    onVerticalDrag = { change, dragAmount ->
-                                        val isLeftHalf = change.position.x < size.width / 2
-                                        if (isLeftHalf) {
+                                    onDragStart = { start ->
+                                        downBy = 0f
+                                        zone = when {
+                                            start.y < edge || start.y > size.height - edge -> 0
+                                            start.x < size.width / 3 -> 1
+                                            start.x > size.width * 2 / 3 -> 2
+                                            else -> 3
+                                        }
+                                    },
+                                    onVerticalDrag = { _, dragAmount ->
+                                        if (zone == 1) {
                                             val win = activity?.window ?: return@detectVerticalDragGestures
                                             val lp = win.attributes
                                             var b = lp.screenBrightness
@@ -598,7 +671,7 @@ fun StreamingPlayerScreen(
                                             lp.screenBrightness = b
                                             win.attributes = lp
                                             brightnessHint = b
-                                        } else {
+                                        } else if (zone == 2) {
                                             val am = context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager
                                             val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                                             volumeAccum += (-dragAmount / 15f)
@@ -610,13 +683,15 @@ fun StreamingPlayerScreen(
                                                 volumeHint = next
                                                 volumeAccum -= step
                                             }
+                                        } else if (zone == 3) {
+                                            downBy += dragAmount
                                         }
                                     },
                                     onDragEnd = {
-                                        brightnessHint = null
-                                        volumeHint = null
-                                        volumeAccum = 0f
-                                    }
+                                        if (zone == 3 && isFullscreen && downBy >= 80.dp.toPx()) isFullscreen = false
+                                        finishDrag()
+                                    },
+                                    onDragCancel = { finishDrag() }
                                 )
                             }
                         },
@@ -626,7 +701,10 @@ fun StreamingPlayerScreen(
                             useController = false
                         }
                     },
-                    update = { view -> view.player = exoPlayer }
+                    update = { view ->
+                        view.player = exoPlayer
+                        view.keepScreenOn = isPlaying && continueConfirmed
+                    }
                 )
 
                 if (isBuffering) {
@@ -680,13 +758,17 @@ fun StreamingPlayerScreen(
                             IconButton(onClick = { if (isFullscreen) isFullscreen = false else onBack() }) {
                                 Icon(Icons.Filled.ExpandMore, contentDescription = "Back", tint = Color.White)
                             }
-                            Text(
-                                title,
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = nameLines(1),
-                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
-                            )
+                            if (portrait) {
+                                Spacer(Modifier.weight(1f))
+                            } else {
+                                Text(
+                                    title,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = nameLines(1),
+                                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                                )
+                            }
                             if (adminMenuSlot != null) {
                                 adminMenuSlot(current)
                             }
@@ -741,15 +823,27 @@ fun StreamingPlayerScreen(
                         ) {
                             val shownPos = if (isDraggingSeek) dragPositionMs else positionMs
                             val durSafe = durationMs.coerceAtLeast(1L)
+                            IconButton(
+                                onClick = { isFullscreen = !isFullscreen },
+                                modifier = Modifier.align(Alignment.End).size(40.dp)
+                            ) {
+                                Icon(
+                                    if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                                    contentDescription = "Fullscreen",
+                                    tint = Color.White
+                                )
+                            }
                             SeekBar(
                                 playedFraction = (shownPos.toFloat() / durSafe.toFloat()).coerceIn(0f, 1f),
                                 bufferedFraction = (bufferedMs.toFloat() / durSafe.toFloat()).coerceIn(0f, 1f),
                                 onSeekStart = { isDraggingSeek = true },
                                 onSeekChange = { f -> dragPositionMs = (f * durSafe).toLong() },
                                 onSeekFinished = { f ->
-                                    val target = (f * durSafe).toLong()
-                                    exoPlayer.seekTo(target)
-                                    positionMs = target
+                                    if (exoPlayer.duration > 0L) {
+                                        val target = (f * exoPlayer.duration).toLong()
+                                        exoPlayer.seekTo(target)
+                                        positionMs = target
+                                    }
                                     isDraggingSeek = false
                                 },
                                 modifier = Modifier.padding(vertical = 4.dp)
@@ -765,17 +859,7 @@ fun StreamingPlayerScreen(
                                         Text(speed.toString() + "x", color = Color.White)
                                     }
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(formatTime(durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall)
-                                    Spacer(Modifier.size(8.dp))
-                                    IconButton(onClick = { isFullscreen = !isFullscreen }) {
-                                        Icon(
-                                            if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                                            contentDescription = "Fullscreen",
-                                            tint = Color.White
-                                        )
-                                    }
-                                }
+                                Text(formatTime(durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -801,6 +885,7 @@ fun StreamingPlayerScreen(
                             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                                 .background(Color(0xFF1C1C1E))
                                 .clickable(enabled = true) { }
+                                .verticalScroll(rememberScrollState())
                                 .padding(16.dp)
                         ) {
                             if (available.size > 1) {
@@ -1102,6 +1187,7 @@ private fun SeekBar(
     onSeekFinished: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accent = LocalAppLook.current.accent
     // fix1: pointerInput(Unit) below is only ever created once, so without this its gesture
     // handlers would keep calling the very first onSeekStart/onSeekChange/onSeekFinished lambdas
     // forever - closed over whatever duration/player existed at that first composition. That is
@@ -1150,13 +1236,17 @@ private fun SeekBar(
             Modifier.fillMaxWidth(bufferedFraction.coerceIn(0f, 1f)).height(3.dp).clip(RoundedCornerShape(2.dp))
                 .background(Color.White.copy(alpha = 0.5f))
         )
-        Box(Modifier.fillMaxWidth(playedFraction.coerceIn(0.0001f, 1f))) {
+        Box(
+            Modifier.fillMaxWidth(playedFraction.coerceIn(0.0001f, 1f)),
+            // Centred like the track behind it, so only one line shows.
+            contentAlignment = Alignment.CenterStart
+        ) {
             Box(
                 Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
-                    .background(Color.White)
+                    .background(accent)
             )
             Box(
-                Modifier.align(Alignment.CenterEnd).size(12.dp).clip(CircleShape).background(Color.White)
+                Modifier.align(Alignment.CenterEnd).size(12.dp).clip(CircleShape).background(accent)
             )
         }
     }
