@@ -150,16 +150,18 @@ object SeriesRepository {
     }
 
     private fun finish(c: Collected) {
+        // First, so groups and Home below point at main videos only.
+        QualityStore.replaceAll(c.qualities)
         val result = ArrayList<SeriesGroup>()
         for ((sid, a) in c.groups) {
             val t = a.title
-            val eps = a.eps
+            val eps = a.eps?.map { QualityStore.mainOf(it) }?.distinct()
             if (a.seen && !a.deleted && !t.isNullOrBlank() && !eps.isNullOrEmpty()) {
                 result.add(SeriesGroup(sid, t, a.cover, eps, GroupKind.normalize(a.kind)))
             }
         }
         _series.value = result
-        _home.value = HomeConfig(c.featured, c.latest)
+        _home.value = HomeConfig(c.featured, c.latest?.map { QualityStore.mainOf(it) }?.distinct())
         val map = HashMap<Long, EpisodeBadge>()
         for ((id, badge) in c.badges) {
             if (badge != null && badge.label() != null) {
@@ -167,7 +169,6 @@ object SeriesRepository {
             }
         }
         _badges.value = map
-        QualityStore.replaceAll(c.qualities)
     }
 
     private fun collectPage(chatId: Long, fromMessageId: Long, c: Collected, onDone: (Boolean) -> Unit) {
@@ -262,7 +263,9 @@ object SeriesRepository {
                     val arr = obj.getJSONArray("v")
                     c.qualities[id] = (0 until arr.length()).map {
                         val v = arr.getJSONObject(it)
-                        QualityVariant(v.getLong("id"), v.getString("q"))
+                        val q = v.getString("q")
+                        val h = v.optInt("h", 0)
+                        if (h > 0) QualityVariant(v.getLong("id"), q, h) else QualityVariant(v.getLong("id"), q)
                     }
                 }
                 return
