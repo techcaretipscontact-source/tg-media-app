@@ -1,5 +1,9 @@
 package com.tgmedia.app.ui.components
 
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.runtime.DisposableEffect
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.draw.drawWithContent
@@ -76,10 +80,10 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
-enum class MainTab(val label: String, val icon: ImageVector) {
-    Home("Home", Icons.Filled.Home),
-    Download("Download", Icons.Filled.Download),
-    Me("Me", Icons.Filled.Person)
+enum class MainTab(val label: String, val icon: ImageVector, val outline: ImageVector) {
+    Home("Home", Icons.Filled.Home, Icons.Outlined.Home),
+    Download("Download", Icons.Filled.Download, Icons.Outlined.Download),
+    Me("Me", Icons.Filled.Person, Icons.Outlined.Person)
 }
 
 private val BUTTON_W = 78.dp
@@ -98,7 +102,9 @@ fun TabBar(
     selected: MainTab,
     onSelect: (MainTab) -> Unit,
     modifier: Modifier = Modifier,
-    backdrop: LiquidBackdrop? = null
+    backdrop: LiquidBackdrop? = null,
+    // The tab under a sliding finger, for the page preview. null when the slide ends.
+    onScrub: (MainTab?) -> Unit = {}
 ) {
     val look = LocalAppLook.current
     val density = LocalDensity.current
@@ -106,6 +112,11 @@ fun TabBar(
     val currentOnSelect by rememberUpdatedState(onSelect)
     val tabs = remember { MainTab.values().toList() }
     var held by remember { mutableStateOf(false) }
+    val currentSelected by rememberUpdatedState(selected)
+    val currentOnScrub by rememberUpdatedState(onScrub)
+    var hovered by remember { mutableStateOf<MainTab?>(null) }
+    var fingerX by remember { mutableStateOf(0f) }
+    DisposableEffect(Unit) { onDispose { currentOnScrub(null) } }
     val liquid = backdrop != null && liquidGlassActive()
     val iconsLayer = rememberGraphicsLayer()
 
@@ -205,19 +216,36 @@ fun TabBar(
                         var lastTime = down.uptimeMillis
                         follow(lastX)
 
+                        var lastY = down.position.y
+                        var sliding = false
+                        var cancelled = false
+
                         var pressed = true
                         while (pressed) {
                             val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
                             if (change == null) {
                                 pressed = false
+                                cancelled = true
                             } else {
                                 pressed = change.pressed
+                                // The system takes a touch away by consuming it (a home swipe).
+                                if (!pressed && change.isConsumed) cancelled = true
+                                lastY = change.position.y
                                 if (pressed) {
                                     val dt = (change.uptimeMillis - lastTime).coerceAtLeast(1L)
                                     val speed = abs(change.position.x - lastX) / dt * 1000f / density.density
                                     lastX = change.position.x
                                     lastTime = change.uptimeMillis
                                     follow(lastX)
+                                    if (abs(lastX - down.position.x) > viewConfiguration.touchSlop) sliding = true
+                                    if (sliding) {
+                                        fingerX = lastX
+                                        val over = tabs[nearest(lastX)]
+                                        if (over != hovered) {
+                                            hovered = over
+                                            currentOnScrub(over)
+                                        }
+                                    }
                                     if (!reduceMotion) {
                                         val stretch = (speed * 0.00038f).coerceAtMost(0.28f)
                                         gestureScope.launch { pillScaleX.snapTo(1f + stretch) }
@@ -228,13 +256,17 @@ fun TabBar(
                         }
 
                         held = false
-                        val index = nearest(lastX)
+                        hovered = null
+                        currentOnScrub(null)
+                        // A swipe up out of the bar is not a choice of tab.
+                        if (down.position.y - lastY > 48.dp.toPx()) cancelled = true
+                        val index = if (cancelled) currentSelected.ordinal else nearest(lastX)
                         gestureScope.launch {
                             pillX.animateTo(homeOf(index), spring(dampingRatio = 0.7f, stiffness = 340f))
                         }
                         gestureScope.launch { pillScaleX.animateTo(1f, spring(dampingRatio = 0.5f)) }
                         gestureScope.launch { pillScaleY.animateTo(1f, spring(dampingRatio = 0.5f)) }
-                        currentOnSelect(tabs[index])
+                        if (!cancelled) currentOnSelect(tabs[index])
                     }
                 }
         ) {
@@ -279,8 +311,9 @@ fun TabBar(
                 tabs.forEach { tab ->
                     TabButton(
                         tab = tab,
-                        isSelected = tab == selected,
+                        isSelected = tab == (hovered ?: selected),
                         look = look,
+                        sliding = hovered != null,
                         onTap = { currentOnSelect(tab) }
                     )
                 }
@@ -288,12 +321,31 @@ fun TabBar(
             if (liquid && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 Box(modifier = pillPlace.liquidBubble(iconsLayer, { pillX.value }, pillTopPx))
             }
+
+            // The name of the tab, floating above the finger.
+            val name = hovered
+            if (name != null) {
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            val x = (fingerX - BUTTON_W.toPx() / 2f).coerceIn(0f, barWidthPx - BUTTON_W.toPx())
+                            IntOffset(x.roundToInt(), -44.dp.roundToPx())
+                        }
+                        .width(BUTTON_W)
+                        .clip(RoundedCornerShape(50))
+                        .background(look.text)
+                        .padding(vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(name.label, color = look.bg.copy(alpha = 1f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun TabButton(tab: MainTab, isSelected: Boolean, look: AppLook, onTap: () -> Unit) {
+private fun TabButton(tab: MainTab, isSelected: Boolean, look: AppLook, sliding: Boolean, onTap: () -> Unit) {
     val color by animateColorAsState(
         targetValue = if (isSelected) {
             if (look.solid) look.onAccent else look.text
@@ -302,6 +354,14 @@ private fun TabButton(tab: MainTab, isSelected: Boolean, look: AppLook, onTap: (
         },
         label = "tabColor"
     )
+    val grow by animateFloatAsState(
+        targetValue = if (sliding && isSelected) 1.25f else 1f,
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium),
+        label = "tabGrow"
+    )
+    // The bar has a fixed height, so its label does not follow the phone's font size.
+    val labelSize = with(LocalDensity.current) { 10.dp.toSp() }
+    val labelLine = with(LocalDensity.current) { 12.dp.toSp() }
     Column(
         modifier = Modifier
             .size(BUTTON_W, BUTTON_H)
@@ -317,12 +377,20 @@ private fun TabButton(tab: MainTab, isSelected: Boolean, look: AppLook, onTap: (
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(tab.icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+        Icon(
+            if (!sliding || isSelected) tab.icon else tab.outline,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.size(22.dp).graphicsLayer {
+                scaleX = grow
+                scaleY = grow
+            }
+        )
         Text(
             text = tab.label,
             color = color,
-            fontSize = 10.sp,
-            lineHeight = 12.sp,
+            fontSize = labelSize,
+            lineHeight = labelLine,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
         )
     }
