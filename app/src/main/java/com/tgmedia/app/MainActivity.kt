@@ -1,5 +1,8 @@
 package com.tgmedia.app
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.absoluteOffset
@@ -340,6 +343,8 @@ class MainActivity : ComponentActivity() {
                                 areaSize = it.size
                             }
                         ) {
+                            // Keeps each tab's scroll place while another tab is open.
+                            val tabStates = rememberSaveableStateHolder()
                             AnimatedContent(
                                 targetState = screen,
                                 modifier = Modifier.fillMaxSize().liquidBackdropSource(backdrop).ambientGlow(look),
@@ -351,6 +356,7 @@ class MainActivity : ComponentActivity() {
                                     bottom = s.bottomSpace() + miniSpace +
                                         (if (mini && !floating && s.barHidden()) 8.dp else 0.dp)
                                 )
+                                val page: @Composable () -> Unit = {
                                 when (s) {
                                     is Screen.Home -> HomeScreen(
                                         onOpenSearch = { screen = Screen.Search },
@@ -421,6 +427,34 @@ class MainActivity : ComponentActivity() {
                                         onSaveOffline = saveOffline,
                                         onOpenSettings = { screen = Screen.Settings },
                                         onOpenSeries = { id -> openPlayer(Screen.Watch(groupId = id, backTo = Screen.AdminVideos)) }
+                                    )
+                                }
+                                }
+                                if (s is Screen.Home || s is Screen.Downloads || s is Screen.Me) {
+                                    tabStates.SaveableStateProvider(s.tab().name) { page() }
+                                } else {
+                                    page()
+                                }
+                            }
+
+                            // While a finger slides on the tab bar, the page fades behind that tab's icon.
+                            var scrub by remember { mutableStateOf<MainTab?>(null) }
+                            var shownScrub by remember { mutableStateOf(MainTab.Home) }
+                            SideEffect { scrub?.let { shownScrub = it } }
+                            AnimatedVisibility(
+                                visible = scrub != null,
+                                enter = fadeIn(tween(220)),
+                                exit = fadeOut(tween(220))
+                            ) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize().background(look.bg.copy(alpha = 0.94f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        (scrub ?: shownScrub).icon,
+                                        contentDescription = null,
+                                        tint = look.text.copy(alpha = 0.18f),
+                                        modifier = Modifier.size(160.dp)
                                     )
                                 }
                             }
@@ -532,8 +566,8 @@ class MainActivity : ComponentActivity() {
                                         .background(
                                             Brush.verticalGradient(
                                                 0f to look.bg.copy(alpha = 0f),
-                                                0.45f to look.bg.copy(alpha = if (noBand) 0f else 0.85f),
-                                                1f to look.bg.copy(alpha = if (noBand) 0f else 1f)
+                                                0.45f to look.bg.copy(alpha = if (noBand) 0f else 0.25f),
+                                                1f to look.bg.copy(alpha = if (noBand) 0f else 0.55f)
                                             )
                                         )
                                         .padding(top = 30.dp)
@@ -551,7 +585,8 @@ class MainActivity : ComponentActivity() {
                                             }
                                         },
                                         modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
-                                        backdrop = backdrop
+                                        backdrop = backdrop,
+                                        onScrub = { scrub = it }
                                     )
                                 }
                             }
