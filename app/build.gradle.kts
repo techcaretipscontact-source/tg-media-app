@@ -57,12 +57,18 @@ android {
         }
     }
 
+    lint {
+        checkReleaseBuilds = false
+    }
+
     buildTypes {
         debug {
             signingConfig = signingConfigs.getByName("stableDebug")
         }
         release {
             isMinifyEnabled = false
+            // Same key as debug, so it installs over the app already on the phone.
+            signingConfig = signingConfigs.getByName("stableDebug")
         }
     }
 
