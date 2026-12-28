@@ -45,17 +45,17 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build both flavor debug APKs
-        run: gradle assembleDebug --stacktrace
+      - name: Build both flavor release APKs
+        run: gradle assembleRelease --stacktrace
 
       - uses: actions/upload-artifact@v4
         with:
           name: tg-media-standard-apk
-          path: app/build/outputs/apk/standard/debug/*.apk
+          path: app/build/outputs/apk/standard/release/*.apk
           retention-days: 14
 
       - uses: actions/upload-artifact@v4
         with:
           name: tg-media-admin-apk
-          path: app/build/outputs/apk/admin/debug/*.apk
+          path: app/build/outputs/apk/admin/release/*.apk
           retention-days: 14
