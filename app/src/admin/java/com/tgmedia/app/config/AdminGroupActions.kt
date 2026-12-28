@@ -167,6 +167,9 @@ private fun GroupDialog(
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var eps by remember { mutableStateOf(episodeIds) }
+    var adding by remember { mutableStateOf(false) }
+    var labelling by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -188,18 +191,18 @@ private fun GroupDialog(
             error = "Enter a group name."
             return
         }
-        if (episodeIds.size > MAX_EPISODES) {
+        if (eps.size > MAX_EPISODES) {
             error = "Too many episodes (max " + MAX_EPISODES + ")."
             return
         }
         saving = true
         error = null
         val finalSid = sid ?: java.lang.Long.toString(System.currentTimeMillis(), 36)
-        SeriesAdmin.save(finalSid, t, kind, episodeIds, coverPath) { ok, err ->
+        SeriesAdmin.save(finalSid, t, kind, eps, coverPath) { ok, err ->
             scope.launch {
                 saving = false
                 if (ok) {
-                    SeriesRepository.upsertLocal(SeriesGroup(finalSid, t, existingCoverFileId, episodeIds, kind))
+                    SeriesRepository.upsertLocal(SeriesGroup(finalSid, t, existingCoverFileId, eps, kind))
                     SeriesAdmin.refreshLater()
                     onSaved()
                 } else {
@@ -228,11 +231,25 @@ private fun GroupDialog(
         }
     }
 
+    if (adding) {
+        AddEpisodesDialog(
+            current = eps,
+            onAdd = { new ->
+                eps = eps + new
+                adding = false
+            },
+            onDismiss = { adding = false }
+        )
+    }
+    if (labelling) {
+        BulkLabelDialog(episodeIds = eps, onDismiss = { labelling = false })
+    }
+
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(if (sid == null) "Create group" else "Edit group") },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
@@ -258,7 +275,17 @@ private fun GroupDialog(
                     enabled = !saving
                 )
                 Spacer(Modifier.height(8.dp))
-                Text(episodeIds.size.toString() + " episodes", style = MaterialTheme.typography.bodySmall)
+                Text(eps.size.toString() + " episodes", style = MaterialTheme.typography.bodySmall)
+                if (sid != null) {
+                    TextButton(onClick = { adding = true }, enabled = !saving) { Text("Add episodes") }
+                    TextButton(onClick = { labelling = true }, enabled = !saving) { Text("Label Season / Episode") }
+                    TextButton(onClick = { eps = sortBySeasonEpisode(eps) }, enabled = !saving) {
+                        Text("Sort by Season / Episode")
+                    }
+                    if (eps != episodeIds) {
+                        Text("Tap Save to keep the changes.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = { picker.launch("image/*") }, enabled = !saving) {
                     Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
