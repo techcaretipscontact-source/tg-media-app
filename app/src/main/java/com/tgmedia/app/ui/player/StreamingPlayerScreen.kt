@@ -473,6 +473,12 @@ fun StreamingPlayerScreen(
     var selectedSeason by remember(items) {
         mutableStateOf(episodeInfos.getOrNull(startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)))?.season)
     }
+    // Next and auto-play can cross into another season; the list follows. "All" stays "All".
+    LaunchedEffect(current.messageId) {
+        if (selectedSeason != null) {
+            selectedSeason = episodeInfos.firstOrNull { it.mediaItem.messageId == current.messageId }?.season
+        }
+    }
     val visibleChips = if (selectedSeason == null) episodeInfos else episodeInfos.filter { it.season == selectedSeason }
 
     // --- Suggestions: other groups of the same kind, current group excluded, hidden offline. ---
