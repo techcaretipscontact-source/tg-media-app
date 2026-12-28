@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.home
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Brush
@@ -96,10 +97,12 @@ fun HomeScreen(
     val online by NetworkStatus.online.collectAsState()
     val overrides by ConfigRepository.overrides.collectAsState()
     val isAdmin by AdminChecker.isAdmin.collectAsState()
-    var category by remember { mutableStateOf(0) }
-    var activeIndex by remember { mutableStateOf(0) }
+    var category by rememberSaveable { mutableStateOf(0) }
+    var activeIndex by rememberSaveable { mutableStateOf(0) }
     val context = LocalContext.current
-    val cached = remember(online, percent == null) { HomeCache.load(context) }
+    // Read from storage only when it is going to be shown.
+    val needCache = !online || percent != null
+    val cached = remember(needCache, online) { if (needCache) HomeCache.load(context) else null }
 
     // While a new load runs, the old Home stays exactly as it was.
     val state = frozen?.state ?: liveState
@@ -134,8 +137,11 @@ fun HomeScreen(
             } else if (current.query.isNotEmpty()) {
                 ChannelRepository.search("")
             }
-            ConfigRepository.refresh()
-            SeriesRepository.refresh()
+            // Not on every visit to this tab: only after the internet was lost.
+            if (HomeLoader.takeWasOffline()) {
+                ConfigRepository.refresh()
+                SeriesRepository.refresh()
+            }
         }
     }
 
