@@ -66,7 +66,13 @@ android {
             signingConfig = signingConfigs.getByName("stableDebug")
         }
         release {
-            isMinifyEnabled = false
+            // R8 removes unused code; resource shrinking removes unused resources.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             // Same key as debug, so it installs over the app already on the phone.
             signingConfig = signingConfigs.getByName("stableDebug")
         }
