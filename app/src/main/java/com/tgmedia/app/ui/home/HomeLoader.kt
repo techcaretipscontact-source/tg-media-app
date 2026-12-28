@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.home
 
+import com.tgmedia.app.network.NetworkStatus
 import com.tgmedia.app.config.ConfigRepository
 import com.tgmedia.app.series.EpisodeBadge
 import com.tgmedia.app.series.HomeConfig
@@ -54,11 +55,29 @@ object HomeLoader {
     private val _loaded = MutableStateFlow(false)
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
+    // Set when the internet drops, so Home reloads once it is back.
+    private var wasOffline = false
+    private var latestIds: List<Long>? = null
+
+    init {
+        scope.launch {
+            NetworkStatus.online.collect { if (!it) wasOffline = true }
+        }
+    }
+
+    fun takeWasOffline(): Boolean {
+        val result = wasOffline
+        wasOffline = false
+        return result
+    }
+
     fun fetchLatest() {
         val ids = SeriesRepository.home.value.latest
         if (ids == null) {
+            latestIds = null
             _latest.value = null
-        } else {
+        } else if (ids != latestIds || _latest.value == null) {
+            latestIds = ids
             ChannelRepository.fetchByIds(ids) { _latest.value = it }
         }
     }
@@ -151,6 +170,7 @@ object HomeLoader {
         _percent.value = null
         _frozen.value = null
         _latest.value = null
+        latestIds = null
         _loaded.value = false
     }
 }
