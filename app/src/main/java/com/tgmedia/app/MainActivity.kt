@@ -1,5 +1,8 @@
 package com.tgmedia.app
 
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.SizeTransform
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -451,12 +454,25 @@ class MainActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxSize().background(look.bg.copy(alpha = 0.94f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        (scrub ?: shownScrub).icon,
-                                        contentDescription = null,
-                                        tint = look.text.copy(alpha = 0.18f),
-                                        modifier = Modifier.size(160.dp)
-                                    )
+                                    // The icons travel the way the finger does: the old one leaves
+                                    // toward it and the new one comes from the other side.
+                                    AnimatedContent(
+                                        targetState = scrub ?: shownScrub,
+                                        transitionSpec = {
+                                            val way = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                                            (slideInHorizontally(tween(260)) { -way * it / 2 } + fadeIn(tween(260)) togetherWith
+                                                slideOutHorizontally(tween(260)) { way * it / 2 } + fadeOut(tween(200)))
+                                                .using(SizeTransform(clip = false))
+                                        },
+                                        label = "scrubIcon"
+                                    ) { tab ->
+                                        Icon(
+                                            tab.icon,
+                                            contentDescription = null,
+                                            tint = look.text.copy(alpha = 0.18f),
+                                            modifier = Modifier.size(160.dp)
+                                        )
+                                    }
                                 }
                             }
 
