@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.home
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -279,7 +280,14 @@ fun FeaturedStrip(
     }
 
     LaunchedEffect(active) { onActiveChange(active) }
-    LaunchedEffect(resetKey) { listState.scrollToItem(0) }
+    // Back to the first card when the category changes, not every time Home is opened.
+    var lastKey by rememberSaveable { mutableStateOf(resetKey.toString()) }
+    LaunchedEffect(resetKey) {
+        if (lastKey != resetKey.toString()) {
+            lastKey = resetKey.toString()
+            listState.scrollToItem(0)
+        }
+    }
 
     LazyRow(
         state = listState,
