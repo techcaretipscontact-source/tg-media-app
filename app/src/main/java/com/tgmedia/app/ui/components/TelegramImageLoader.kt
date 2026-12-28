@@ -27,7 +27,10 @@ import org.drinkless.tdlib.TdApi
  * - Both bitmap caches are bounded (LruCache by byte size), so neither can grow without limit.
  */
 object TelegramImageLoader {
-    private val fullCache = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
+    private val fullCache = object : LruCache<String, Bitmap>(
+        // Room for the large hero pictures, so returning to Home does not decode them again.
+        (Runtime.getRuntime().maxMemory() / 8).toInt().coerceAtLeast(24 * 1024 * 1024)
+    ) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
     private val previewCache = object : LruCache<Int, Bitmap>(4 * 1024 * 1024) {
