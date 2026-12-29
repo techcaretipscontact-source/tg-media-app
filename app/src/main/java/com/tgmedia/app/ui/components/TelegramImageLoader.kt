@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.components
 
+import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
@@ -46,6 +47,16 @@ object TelegramImageLoader {
     fun keyFor(fileId: Int, targetPx: Int): String = "$fileId@$targetPx"
 
     fun cached(key: String): Bitmap? = fullCache.get(key)
+
+    /** Gives picture memory back when Android asks for it. Pictures are decoded again from disk later. */
+    fun trimMemory(level: Int) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            fullCache.evictAll()
+            previewCache.evictAll()
+        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            fullCache.trimToSize(fullCache.size() / 2)
+        }
+    }
 
     fun cachePut(key: String, bitmap: Bitmap) {
         fullCache.put(key, bitmap)
