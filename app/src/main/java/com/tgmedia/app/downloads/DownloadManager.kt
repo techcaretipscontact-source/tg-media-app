@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import org.json.JSONArray
@@ -219,6 +220,10 @@ object DownloadManager {
     private val writes = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     // How often running downloads are checked directly with Telegram.
     private const val CHECK_EVERY_MS = 5_000L
+    private const val IDLE_CHECK_EVERY_MS = 60_000L
+
+    private fun DownloadEntry.isActive(): Boolean =
+        state == DownloadState.Running || state == DownloadState.Queued
 
     private lateinit var db: TgDatabase
     private lateinit var dao: DownloadDao
@@ -270,6 +275,12 @@ object DownloadManager {
                 for (write in writes) runCatching { write() }
             }
             while (true) {
+                // With nothing running or queued, rest up to a minute; a new download wakes this at once.
+                if (_entries.value.none { it.isActive() }) {
+                    withTimeoutOrNull(IDLE_CHECK_EVERY_MS) {
+                        _entries.first { list -> list.any { it.isActive() } }
+                    }
+                }
                 delay(CHECK_EVERY_MS)
                 checkRunning()
             }
