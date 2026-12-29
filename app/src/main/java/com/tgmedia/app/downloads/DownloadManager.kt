@@ -29,6 +29,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.drinkless.tdlib.TdApi
@@ -256,6 +257,7 @@ object DownloadManager {
             .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .build()
         dao = db.downloadDao()
+        val startedAt = System.currentTimeMillis()
         scope.launch {
             migrateFromPrefsIfNeeded()
             // Read once. After this the list in memory is the truth, so an older database row
@@ -267,6 +269,9 @@ object DownloadManager {
                 }
             }
             syncForegroundService()
+            withContext(Dispatchers.IO) {
+                com.tgmedia.app.player.WatchCache.sweepLeftovers(app, _entries.value, startedAt)
+            }
             if (!startupHandled) {
                 startupHandled = true
                 autoResumeOnStartup(saved)
