@@ -194,6 +194,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(applicationContext)
         enableEdgeToEdge()
         ThemeStore.init(applicationContext)
         com.tgmedia.app.series.QualityStore.init(applicationContext)
@@ -207,6 +208,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             TGMediaTheme {
+                CrashReportDialog()
                 val look = LocalAppLook.current
                 Scaffold(modifier = Modifier.fillMaxSize(), containerColor = look.bg) { padding ->
                     val auth by TelegramAuth.state.collectAsState()
