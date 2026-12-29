@@ -432,9 +432,15 @@ fun StreamingPlayerScreen(
     }
 
     LaunchedEffect(exoPlayer) {
+        var lastSaved = -1L
         while (true) {
             delay(5000)
-            if (!waiting) PlaybackPositionStore.save(current.messageId, fileId, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            val position = exoPlayer.currentPosition
+            // A paused video stays at the same place, so there is nothing new to write.
+            if (!waiting && position != lastSaved) {
+                PlaybackPositionStore.save(current.messageId, fileId, position, exoPlayer.duration.coerceAtLeast(0L))
+                lastSaved = position
+            }
         }
     }
 
