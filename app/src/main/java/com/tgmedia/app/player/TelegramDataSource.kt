@@ -1,6 +1,7 @@
 package com.tgmedia.app.player
 
 import android.net.Uri
+import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
@@ -20,10 +21,15 @@ class TelegramDataSource(
     private var raf: RandomAccessFile? = null
     private var readPosition: Long = 0
     private var bytesRemaining: Long = 0
+    private var lastRequestAt: Long = 0
 
     companion object {
         private const val OPEN_TIMEOUT_MS = 8_000L
         private const val READ_TIMEOUT_MS = 8_000L
+        // While data is already on disk, ask TDLib again only this often.
+        private const val REQUEST_EVERY_MS = 1_000L
+        private const val LOW_DATA_REQUEST_EVERY_MS = 200L
+        private const val LOW_DATA_BYTES = 1024L * 1024L
     }
 
     override fun open(dataSpec: DataSpec): Long {
@@ -32,9 +38,7 @@ class TelegramDataSource(
 
         readPosition = dataSpec.position
 
-        TelegramAuth.request(TdApi.DownloadFile(fileId, 32, readPosition, 0, false)) { r ->
-            if (r is TdApi.File) TdFileStateRegistry.update(r)
-        }
+        requestDownload()
 
         val path = TdFileStateRegistry.waitForPath(fileId, OPEN_TIMEOUT_MS)
             ?: throw IOException("Telegram did not provide a local file path in time (fileId=$fileId)")
@@ -69,11 +73,16 @@ class TelegramDataSource(
             minOf(length.toLong(), bytesRemaining).toInt()
         }
 
-        TelegramAuth.request(TdApi.DownloadFile(fileId, 32, readPosition, 0, false)) { r ->
-            if (r is TdApi.File) TdFileStateRegistry.update(r)
+        // Look at what is already there first (timeout 0 = do not wait).
+        var available = TdFileStateRegistry.waitForBytes(fileId, readPosition, 0L)
+        if (available < 0) {
+            requestDownload()
+            available = TdFileStateRegistry.waitForBytes(fileId, readPosition, READ_TIMEOUT_MS)
+        } else {
+            // Data is there. Still nudge TDLib now and then, so the download does not stay stopped.
+            val every = if (available < LOW_DATA_BYTES) LOW_DATA_REQUEST_EVERY_MS else REQUEST_EVERY_MS
+            if (SystemClock.elapsedRealtime() - lastRequestAt >= every) requestDownload()
         }
-
-        val available = TdFileStateRegistry.waitForBytes(fileId, readPosition, READ_TIMEOUT_MS)
         if (available <= 0) {
             throw IOException("Timed out waiting for Telegram to deliver data at offset $readPosition")
         }
@@ -88,6 +97,13 @@ class TelegramDataSource(
         if (bytesRemaining != C.LENGTH_UNSET.toLong()) bytesRemaining -= n
         bytesTransferred(n)
         return n
+    }
+
+    private fun requestDownload() {
+        lastRequestAt = SystemClock.elapsedRealtime()
+        TelegramAuth.request(TdApi.DownloadFile(fileId, 32, readPosition, 0, false)) { r ->
+            if (r is TdApi.File) TdFileStateRegistry.update(r)
+        }
     }
 
     override fun getUri(): Uri? = uri
