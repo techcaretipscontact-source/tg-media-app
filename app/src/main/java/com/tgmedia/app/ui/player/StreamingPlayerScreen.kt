@@ -385,6 +385,12 @@ fun StreamingPlayerScreen(
         if (continueConfirmed) exoPlayer.playWhenReady = true
     }
 
+    // Leaving this video (back, or another episode) clears the data kept from watching it.
+    DisposableEffect(fileId) {
+        com.tgmedia.app.player.WatchCache.opened(fileId)
+        onDispose { com.tgmedia.app.player.WatchCache.closed(fileId) }
+    }
+
     DisposableEffect(exoPlayer) {
         onDispose {
             // Saving from an empty player would erase the resume position.
