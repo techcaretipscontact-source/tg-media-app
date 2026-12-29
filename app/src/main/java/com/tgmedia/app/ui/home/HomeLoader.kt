@@ -96,7 +96,8 @@ object HomeLoader {
                 while (true) {
                     val floor = done * STEP
                     if (shown < floor) {
-                        shown++
+                        // Catch up quickly with real progress instead of one by one.
+                        shown += (floor - shown + 3) / 4
                         waited = 0
                     } else if (done < 4 && shown < floor + STEP - 1) {
                         waited += 20
@@ -106,7 +107,7 @@ object HomeLoader {
                         }
                     }
                     _percent.value = shown
-                    delay(20)
+                    delay(16)
                 }
             }
 
@@ -154,7 +155,7 @@ object HomeLoader {
             if (ok) {
                 done = 4
                 while (shown < 100) delay(20)
-                delay(250)
+                delay(100)
                 _loaded.value = true
             }
             counter.cancel()
