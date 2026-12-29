@@ -325,7 +325,11 @@ fun StreamingPlayerScreen(
         val before = lastPlayer[0]?.takeIf { it.first == current.messageId }?.second
         val carriedPosition = before?.currentPosition
         val carriedPlay = before?.playWhenReady
-        ExoPlayer.Builder(context).build().apply {
+        // Start after 1.5 s of video is buffered (default is 2.5 s). The other values are the defaults.
+        val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(50_000, 50_000, 1_500, 5_000)
+            .build()
+        ExoPlayer.Builder(context).setLoadControl(loadControl).build().apply {
             // Pause for calls and other apps' sound, and when headphones are pulled out.
             setAudioAttributes(
                 androidx.media3.common.AudioAttributes.Builder()
