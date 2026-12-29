@@ -187,6 +187,11 @@ class MainActivity : ComponentActivity() {
     private val requestNotificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        com.tgmedia.app.ui.components.TelegramImageLoader.trimMemory(level)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
