@@ -107,11 +107,11 @@ fun DownloadSheet(
 
     BackHandler { onDismiss() }
 
-    // Counts up one by one towards the real progress.
+    // Moves quickly towards the real progress.
     LaunchedEffect(episodeIds, attempt) {
         while (percent < 100) {
-            if (percent < target) percent++
-            delay(15)
+            if (percent < target) percent += (target - percent + 3) / 4
+            delay(16)
         }
     }
 
