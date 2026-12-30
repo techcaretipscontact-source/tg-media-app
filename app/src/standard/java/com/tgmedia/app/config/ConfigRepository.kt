@@ -2,6 +2,11 @@ package com.tgmedia.app.config
 
 import com.tgmedia.app.BuildConfig
 import com.tgmedia.app.telegram.TelegramAuth
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -10,6 +15,7 @@ import org.json.JSONObject
 
 // Standard build: read-only. Loads title/thumbnail overrides from the public config channel.
 object ConfigRepository {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _overrides = MutableStateFlow<Map<Long, MediaOverride>>(emptyMap())
     val overrides: StateFlow<Map<Long, MediaOverride>> = _overrides.asStateFlow()
 
@@ -26,7 +32,15 @@ object ConfigRepository {
         _status.value = "Loading overrides..."
         TelegramAuth.request(TdApi.SearchPublicChat(username)) { r ->
             if (r is TdApi.Chat) {
+                // A viewer who has not joined the channel gets new posts only while the chat is open;
+                // without this, the history can be an old copy saved on the phone.
+                TelegramAuth.request(TdApi.OpenChat(r.id)) { }
                 collectPage(r.id, 0L, linkedMapOf(), onDone)
+                // Read once more shortly after, when Telegram has had time to bring the new posts.
+                scope.launch {
+                    delay(3_000)
+                    collectPage(r.id, 0L, linkedMapOf()) { }
+                }
             } else {
                 _status.value = "Could not open the config channel."
                 onDone(false)
