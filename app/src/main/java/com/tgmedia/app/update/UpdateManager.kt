@@ -106,7 +106,7 @@ object UpdateManager {
         TelegramAuth.request(TdApi.SearchPublicChat(username)) { r ->
             if (r !is TdApi.Chat) return@request
             TelegramAuth.request(
-                TdApi.SearchChatMessages(r.id, "", null, 0, 0, 30, TdApi.SearchMessagesFilterEmpty(), 0, 0)
+                TdApi.SearchChatMessages(r.id, null, "", null, 0L, 0, 30, TdApi.SearchMessagesFilterEmpty())
             ) { res ->
                 val messages = (res as? TdApi.FoundChatMessages)?.messages ?: return@request
                 val info = messages.firstNotNullOfOrNull { parseUpdate(it) }
