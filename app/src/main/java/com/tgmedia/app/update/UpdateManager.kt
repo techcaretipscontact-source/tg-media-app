@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.drinkless.tdlib.TdApi
 import org.json.JSONObject
 import java.io.File
@@ -62,6 +63,7 @@ object UpdateManager {
     private val _ready = MutableStateFlow<File?>(null)
     val readyToInstall: StateFlow<File?> = _ready.asStateFlow()
     private var downloadJob: Job? = null
+    @Volatile private var preparing = false
     private val _background = MutableStateFlow(false)
     /** True while the person chose to keep downloading behind the normal screens. */
     val inBackground: StateFlow<Boolean> = _background.asStateFlow()
@@ -142,6 +144,7 @@ object UpdateManager {
             is TdApi.SearchPublicChat, is TdApi.SearchChatMessages, is TdApi.GetOption,
             is TdApi.GetFile, is TdApi.CancelDownloadFile, is TdApi.SetNetworkType -> true
             is TdApi.DownloadFile -> s is Status.Blocked && f.fileId == updateFileId
+            is TdApi.DeleteFile -> s is Status.Blocked && f.fileId == updateFileId
             else -> false
         }
     }
@@ -248,7 +251,7 @@ object UpdateManager {
     }
 
     fun downloadAndInstall() {
-        if (downloadJob?.isActive == true) return
+        if (_progress.value != null) return
         _error.value = null
         _progress.value = 0f
         _sizeText.value = ""
@@ -263,12 +266,13 @@ object UpdateManager {
                     return@launch
                 }
                 downloadJob?.cancel()
+                preparing = false
                 downloadJob = DownloadController.observe(updateFileId, scope) { f ->
                     if (f.local.isDownloadingCompleted) {
-                        val apk = File(f.local.path)
-                        val problem = problemWith(apk)
-                        _progress.value = null
-                        if (problem == null) _ready.value = apk else _error.value = problem
+                        if (!preparing) {
+                            preparing = true
+                            prepare(f)
+                        }
                     } else {
                         val total = maxOf(f.size.toLong(), f.expectedSize.toLong())
                         if (total > 0) {
@@ -277,6 +281,37 @@ object UpdateManager {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * Copies the downloaded file to a fixed place with a ".apk" name, checks the copy and only then
+     * offers Install. A broken or missing download is thrown away so the next try starts fresh.
+     */
+    private fun prepare(f: TdApi.File) {
+        val app = appContext ?: return
+        scope.launch {
+            val apk = File(app.cacheDir, "update/tgmedia-update.apk")
+            val problem = withContext(Dispatchers.IO) {
+                runCatching {
+                    val source = File(f.local.path)
+                    if (!source.isFile || (f.size > 0 && source.length() != f.size.toLong())) {
+                        "The download was incomplete. Tap Update again."
+                    } else {
+                        apk.parentFile?.mkdirs()
+                        source.copyTo(apk, overwrite = true)
+                        problemWith(apk)
+                    }
+                }.getOrElse { "Could not prepare the update: ${it.message}" }
+            }
+            _progress.value = null
+            if (problem == null) {
+                _ready.value = apk
+            } else {
+                _error.value = problem
+                TelegramAuth.request(TdApi.DeleteFile(f.id)) { }
+                downloadJob?.cancel()
             }
         }
     }
