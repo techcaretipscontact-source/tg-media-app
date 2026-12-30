@@ -139,7 +139,9 @@ fun WatchScreen(
 
     val playable = loaded.filter { it.isVideo && it.videoFileId != 0 }
     if (playable.isEmpty()) {
-        ErrorBox(onBack, "Could not load the episodes. Go back, tap Refresh and open the group again.", modifier)
+        ErrorBox(onBack, "Could not load the episodes. Go back, tap Refresh and open the group again." +
+            "\n\nSaved: " + series.episodeIds.size + ", found: " + loaded.size +
+            ", Telegram error: " + ChannelRepository.lastFetchError, modifier)
         return
     }
 
