@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- TDLib download files, including the update APK, live under files/tdfiles. -->
-    <files-path name="tdfiles" path="tdfiles/" />
+    <!-- The checked copy of the update APK. -->
+    <cache-path name="update" path="update/" />
 </paths>
