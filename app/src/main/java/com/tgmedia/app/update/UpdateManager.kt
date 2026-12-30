@@ -33,7 +33,7 @@ import java.security.MessageDigest
  */
 object UpdateManager {
 
-    data class UpdateInfo(val versionCode: Int, val versionName: String, val postedAtSec: Long, val apkFileId: Int = 0)
+    data class UpdateInfo(val versionCode: Int, val versionName: String, val postedAtSec: Long, val apkFileId: Int = 0, val notes: String = "")
 
     sealed class Status {
         object UpToDate : Status()
@@ -191,7 +191,7 @@ object UpdateManager {
             _status.value = Status.UpToDate
             return
         }
-        val info = UpdateInfo(required, p.getString("vn", "") ?: "", p.getLong("postedAt", now), updateFileId)
+        val info = UpdateInfo(required, p.getString("vn", "") ?: "", p.getLong("postedAt", now), updateFileId, p.getString("notes", "") ?: "")
         val wasBlocked = _status.value is Status.Blocked
         _status.value = when {
             now - info.postedAtSec >= GRACE_SEC -> Status.Blocked(info)
@@ -241,9 +241,14 @@ object UpdateManager {
     private fun parse(m: TdApi.Message): UpdateInfo? {
         val content = m.content as? TdApi.MessageDocument ?: return null
         return runCatching {
-            val obj = JSONObject(content.caption.text)
+            // Caption: the {…} part first, then the "what's new" lines written by the admin.
+            val caption = content.caption.text.trim()
+            val end = caption.indexOf('}')
+            if (!caption.startsWith("{") || end < 0) return null
+            val obj = JSONObject(caption.substring(0, end + 1))
+            val notes = caption.substring(end + 1).trim()
             if (obj.optString("type") != "update") return null
-            UpdateInfo(obj.getInt("vc"), obj.optString("vn", ""), m.date.toLong(), content.document.document.id)
+            UpdateInfo(obj.getInt("vc"), obj.optString("vn", ""), m.date.toLong(), content.document.document.id, notes)
         }.getOrNull()
     }
 
@@ -251,13 +256,14 @@ object UpdateManager {
         val newer = posts.filter { it.versionCode > myVersion }
         val latest = newer.maxByOrNull { it.versionCode }
         if (latest == null) {
-            prefs().edit().remove("vc").remove("vn").remove("postedAt").apply()
+            prefs().edit().remove("vc").remove("vn").remove("postedAt").remove("notes").apply()
         } else {
             updateFileId = latest.apkFileId
             // Count from the first newer post, so posting again does not restart the 3 days.
             prefs().edit()
                 .putInt("vc", latest.versionCode)
                 .putString("vn", latest.versionName)
+                .putString("notes", latest.notes)
                 .putLong("postedAt", newer.minOf { it.postedAtSec })
                 .apply()
         }
