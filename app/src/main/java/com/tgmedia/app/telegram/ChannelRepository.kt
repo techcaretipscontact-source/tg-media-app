@@ -232,14 +232,77 @@ object ChannelRepository {
      * missing after one pass are re-requested on the next, not the whole original list.
      */
     fun fetchByIds(ids: List<Long>, onDone: (List<MediaItem>) -> Unit) {
-        val cid = chatId
-        if (cid == 0L || ids.isEmpty()) {
+        if (ids.isEmpty()) {
             onDone(emptyList())
             return
         }
-        val byId = HashMap<Long, MediaItem>()
-        fetchWithRetries(cid, ids.distinct(), byId, attempt = 0) {
-            onDone(ids.mapNotNull { byId[it] })
+        // The channel may not be connected yet: find it first instead of returning nothing.
+        withChat { cid ->
+            if (cid == 0L) {
+                onDone(emptyList())
+                return@withChat
+            }
+            val byId = HashMap<Long, MediaItem>()
+            val finish = { onDone(ids.mapNotNull { byId[it] }) }
+            fetchWithRetries(cid, ids.distinct(), byId, attempt = 0) {
+                val missing = ids.filter { !byId.containsKey(it) }.toHashSet()
+                // Second way: read the channel history and pick the wanted messages out of it.
+                if (missing.isEmpty()) finish() else scanHistory(cid, 0L, missing, byId, finish)
+            }
+        }
+    }
+
+    /** The last Telegram error seen while loading videos by id, shown on the error screen. */
+    @Volatile var lastFetchError: String = "none"
+        private set
+
+    private fun withChat(onChat: (Long) -> Unit) {
+        if (chatId != 0L) {
+            onChat(chatId)
+            return
+        }
+        val username = BuildConfig.TG_CHANNEL.trim().removePrefix("@")
+        TelegramAuth.request(TdApi.SearchPublicChat(username)) { r ->
+            if (r is TdApi.Chat) {
+                chatId = r.id
+                TelegramAuth.request(TdApi.OpenChat(r.id)) { }
+                onChat(r.id)
+            } else {
+                if (r is TdApi.Error) lastFetchError = "channel: " + r.code + " " + r.message
+                onChat(0L)
+            }
+        }
+    }
+
+    private fun scanHistory(
+        cid: Long,
+        from: Long,
+        missing: HashSet<Long>,
+        byId: HashMap<Long, MediaItem>,
+        done: () -> Unit
+    ) {
+        val query = TdApi.GetChatHistory()
+        query.chatId = cid
+        query.fromMessageId = from
+        query.offset = 0
+        query.limit = 100
+        query.onlyLocal = false
+        TelegramAuth.request(query) { r ->
+            if (r !is TdApi.Messages || r.messages.isEmpty()) {
+                if (r is TdApi.Error) lastFetchError = "history: " + r.code + " " + r.message
+                done()
+                return@request
+            }
+            for (m in r.messages) {
+                if (missing.remove(m.id)) toItem(m)?.let { byId[m.id] = it }
+            }
+            val last = r.messages.last().id
+            // Stop once everything is found or the history is older than every wanted id.
+            if (missing.isEmpty() || last == from || last <= missing.minOf { it }) {
+                done()
+            } else {
+                scanHistory(cid, last, missing, byId, done)
+            }
         }
     }
 
@@ -280,6 +343,7 @@ object ChannelRepository {
                     }
                 }
             }
+            if (r is TdApi.Error) lastFetchError = "messages: " + r.code + " " + r.message
             fetchChunk(cid, chunks, index + 1, byId, done)
         }
     }
