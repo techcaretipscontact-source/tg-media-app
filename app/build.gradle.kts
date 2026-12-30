@@ -100,8 +100,14 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Same key as debug, so it installs over the app already on the phone.
-            signingConfig = signingConfigs.getByName("stableDebug")
+            // The new private key. In GitHub Actions a missing key stops the build instead of
+            // silently using the old public one.
+            signingConfig = signingConfigs.findByName("release")
+                ?: if (System.getenv("GITHUB_ACTIONS") == "true") {
+                    error("RELEASE_KEYSTORE_BASE64 is missing")
+                } else {
+                    signingConfigs.getByName("stableDebug")
+                }
         }
     }
 
