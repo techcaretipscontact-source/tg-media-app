@@ -62,6 +62,33 @@ object UpdateManager {
     private val _ready = MutableStateFlow<File?>(null)
     val readyToInstall: StateFlow<File?> = _ready.asStateFlow()
     private var downloadJob: Job? = null
+    private val _background = MutableStateFlow(false)
+    /** True while the person chose to keep downloading behind the normal screens. */
+    val inBackground: StateFlow<Boolean> = _background.asStateFlow()
+    private val _sizeText = MutableStateFlow("")
+    val sizeText: StateFlow<String> = _sizeText.asStateFlow()
+    /** The installer opens by itself only once; after that the Install button is used. */
+    var installerShown = false
+
+    fun runInBackground() {
+        _background.value = true
+    }
+
+    private fun mb(bytes: Long) = "%.1f MB".format(bytes / 1048576.0)
+
+    /** Null if the downloaded file is a usable newer version of this app, otherwise what is wrong. */
+    private fun problemWith(apk: File): String? {
+        val app = appContext ?: return null
+        val info = app.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
+            ?: return "The downloaded file is not a valid app."
+        @Suppress("DEPRECATION")
+        val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode.toInt() else info.versionCode
+        return when {
+            info.packageName != app.packageName -> "The posted file is for a different app."
+            code <= myVersion -> "The posted file is not newer than your app."
+            else -> null
+        }
+    }
 
     private val enabled: Boolean get() = BuildConfig.FLAVOR == "standard"
 
@@ -224,6 +251,9 @@ object UpdateManager {
         if (downloadJob?.isActive == true) return
         _error.value = null
         _progress.value = 0f
+        _sizeText.value = ""
+        _ready.value = null
+        installerShown = false
         // Ask the channel again first: file ids change between app starts.
         check { ok ->
             scope.launch {
@@ -235,11 +265,16 @@ object UpdateManager {
                 downloadJob?.cancel()
                 downloadJob = DownloadController.observe(updateFileId, scope) { f ->
                     if (f.local.isDownloadingCompleted) {
+                        val apk = File(f.local.path)
+                        val problem = problemWith(apk)
                         _progress.value = null
-                        _ready.value = File(f.local.path)
+                        if (problem == null) _ready.value = apk else _error.value = problem
                     } else {
                         val total = maxOf(f.size.toLong(), f.expectedSize.toLong())
-                        if (total > 0) _progress.value = f.local.downloadedSize.toFloat() / total
+                        if (total > 0) {
+                            _progress.value = (f.local.downloadedSize.toFloat() / total).coerceIn(0f, 1f)
+                            _sizeText.value = mb(f.local.downloadedSize.toLong()) + " / " + mb(total)
+                        }
                     }
                 }
             }
