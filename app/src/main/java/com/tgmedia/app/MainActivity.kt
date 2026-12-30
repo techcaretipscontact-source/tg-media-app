@@ -198,9 +198,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         ThemeStore.init(applicationContext)
         com.tgmedia.app.series.QualityStore.init(applicationContext)
+        com.tgmedia.app.update.UpdateManager.init(applicationContext)
         DownloadManager.init(applicationContext)
         NetworkStatus.init(applicationContext)
-        com.tgmedia.app.update.UpdateManager.init(applicationContext)
         TelegramAuth.start(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -217,7 +217,11 @@ class MainActivity : ComponentActivity() {
                     if (auth is AuthState.Ready) com.tgmedia.app.update.UpdateManager.check()
                 }
                 val blockedInfo = (updateStatus as? com.tgmedia.app.update.UpdateManager.Status.Blocked)?.info
-                if (blockedInfo != null) {
+                // Login screens stay reachable: without a login the update cannot be downloaded.
+                val loggingIn = auth is AuthState.WaitPhone || auth is AuthState.WaitCode || auth is AuthState.WaitPassword
+                if (updateStatus is com.tgmedia.app.update.UpdateManager.Status.Tampered) {
+                    com.tgmedia.app.update.TamperedScreen()
+                } else if (blockedInfo != null && !loggingIn) {
                     com.tgmedia.app.update.UpdateBlockedScreen(blockedInfo)
                 } else {
                 Scaffold(modifier = Modifier.fillMaxSize(), containerColor = look.bg) { padding ->
