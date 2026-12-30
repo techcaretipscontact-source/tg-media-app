@@ -92,7 +92,7 @@ object ChannelRepository {
         TelegramAuth.request(TdApi.SearchPublicChat(username)) { r ->
             if (gen != generation) return@request
             when (r) {
-                is TdApi.Chat -> checkMembership(gen, r)
+                is TdApi.Chat -> open(r)
                 is TdApi.Error -> {
                     val m = r.message ?: ""
                     _state.value = if (r.code == 400 || m.contains("USERNAME")) {
@@ -106,55 +106,21 @@ object ChannelRepository {
         }
     }
 
-    private fun checkMembership(gen: Int, chat: TdApi.Chat) {
-        TelegramAuth.request(TdApi.GetMe()) { u ->
-            if (gen != generation) return@request
-            if (u !is TdApi.User) {
-                _state.value = ChannelState.Failed("Could not read your Telegram profile")
-                return@request
-            }
-            val sender = TdApi.MessageSenderUser(u.id)
-            TelegramAuth.request(TdApi.GetChatMember(chat.id, sender)) { r ->
-                if (gen != generation) return@request
-                when (r) {
-                    is TdApi.ChatMember -> {
-                        if (isMember(r.status)) {
-                            chatId = chat.id
-                            _state.value = ChannelState.Ready(
-                                title = chat.title ?: "Channel",
-                                protectedContent = chat.hasProtectedContent,
-                                items = emptyList(),
-                                loadingMore = false,
-                                endReached = false,
-                                error = null,
-                                query = ""
-                            )
-                            loadMore()
-                        } else {
-                            _state.value = ChannelState.NotMember
-                        }
-                    }
-                    is TdApi.Error -> {
-                        _state.value = if (r.code == 400) {
-                            ChannelState.NotMember
-                        } else {
-                            ChannelState.Failed((r.message ?: "") + " (" + r.code + ")")
-                        }
-                    }
-                    else -> _state.value = ChannelState.Failed("Could not reach Telegram. Check your connection and tap Refresh.")
-                }
-            }
-        }
-    }
-
-    private fun isMember(s: TdApi.ChatMemberStatus): Boolean {
-        return when (s) {
-            is TdApi.ChatMemberStatusMember -> true
-            is TdApi.ChatMemberStatusAdministrator -> true
-            is TdApi.ChatMemberStatusCreator -> s.isMember
-            is TdApi.ChatMemberStatusRestricted -> s.isMember
-            else -> false
-        }
+    /** The channel is public: anyone who is logged in may view it, joined or not. */
+    private fun open(chat: TdApi.Chat) {
+        chatId = chat.id
+        // Without joining, Telegram sends new posts only while the chat is open.
+        TelegramAuth.request(TdApi.OpenChat(chat.id)) { }
+        _state.value = ChannelState.Ready(
+            title = chat.title ?: "Channel",
+            protectedContent = chat.hasProtectedContent,
+            items = emptyList(),
+            loadingMore = false,
+            endReached = false,
+            error = null,
+            query = ""
+        )
+        loadMore()
     }
 
     /** Starts a new search within the channel. Pass "" to clear the search and show the normal list. */
