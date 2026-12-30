@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -108,6 +110,19 @@ private fun UpdateCard(info: UpdateManager.UpdateInfo, blocked: Boolean, context
             )
             Spacer(Modifier.height(8.dp))
             Text("Version ${info.versionName}", style = MaterialTheme.typography.bodyMedium)
+
+            if (info.notes.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState())
+                ) {
+                    Text("What's new", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    info.notes.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach {
+                        Text("• $it", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
 
             val p = progress
             if (p != null) {
