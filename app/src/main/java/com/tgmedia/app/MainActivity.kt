@@ -200,6 +200,7 @@ class MainActivity : ComponentActivity() {
         com.tgmedia.app.series.QualityStore.init(applicationContext)
         DownloadManager.init(applicationContext)
         NetworkStatus.init(applicationContext)
+        com.tgmedia.app.update.UpdateManager.init(applicationContext)
         TelegramAuth.start(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -210,8 +211,17 @@ class MainActivity : ComponentActivity() {
             TGMediaTheme {
                 CrashReportDialog()
                 val look = LocalAppLook.current
+                val auth by TelegramAuth.state.collectAsState()
+                val updateStatus by com.tgmedia.app.update.UpdateManager.status.collectAsState()
+                LaunchedEffect(auth) {
+                    if (auth is AuthState.Ready) com.tgmedia.app.update.UpdateManager.check()
+                }
+                val blockedInfo = (updateStatus as? com.tgmedia.app.update.UpdateManager.Status.Blocked)?.info
+                if (blockedInfo != null) {
+                    com.tgmedia.app.update.UpdateBlockedScreen(blockedInfo)
+                } else {
                 Scaffold(modifier = Modifier.fillMaxSize(), containerColor = look.bg) { padding ->
-                    val auth by TelegramAuth.state.collectAsState()
+                    val availableInfo = (updateStatus as? com.tgmedia.app.update.UpdateManager.Status.Available)?.info
                     // Opened without internet: go straight to Downloads.
                     var screen by remember {
                         mutableStateOf<Screen>(if (NetworkStatus.online.value) Screen.Home else Screen.Downloads)
@@ -618,8 +628,12 @@ class MainActivity : ComponentActivity() {
                     } else {
                         AuthScreen(Modifier.padding(padding))
                     }
+                    availableInfo?.let {
+                        com.tgmedia.app.update.UpdateAvailableBanner(it)
+                    }
                 }
             }
+        }
         }
     }
 }
