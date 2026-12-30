@@ -64,6 +64,7 @@ object UpdateManager {
     val readyToInstall: StateFlow<File?> = _ready.asStateFlow()
     private var downloadJob: Job? = null
     @Volatile private var preparing = false
+    private var watchdog: Job? = null
     private val _background = MutableStateFlow(false)
     /** True while the person chose to keep downloading behind the normal screens. */
     val inBackground: StateFlow<Boolean> = _background.asStateFlow()
@@ -109,6 +110,7 @@ object UpdateManager {
             if (Build.VERSION.SDK_INT >= 28) info.longVersionCode.toInt() else info.versionCode
         }.getOrDefault(Int.MAX_VALUE)
         lastElapsed = SystemClock.elapsedRealtime()
+        removeInstalledApk()
         evaluate()
         scope.launch {
             var ticks = 0
@@ -147,6 +149,23 @@ object UpdateManager {
             is TdApi.DeleteFile -> s is Status.Blocked && f.fileId == updateFileId
             else -> false
         }
+    }
+
+    private fun apkFile(app: Context) = File(app.cacheDir, "update/tgmedia-update.apk")
+
+    private fun versionOf(app: Context, apk: File): Int? {
+        val info = app.packageManager.getPackageArchiveInfo(apk.absolutePath, 0) ?: return null
+        @Suppress("DEPRECATION")
+        return if (Build.VERSION.SDK_INT >= 28) info.longVersionCode.toInt() else info.versionCode
+    }
+
+    /** After an update is installed, its APK is not needed any more. */
+    private fun removeInstalledApk() {
+        val app = appContext ?: return
+        val apk = apkFile(app)
+        if (!apk.exists()) return
+        val code = versionOf(app, apk)
+        if (code == null || code <= myVersion) apk.delete()
     }
 
     private fun prefs() = appContext!!.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -254,12 +273,26 @@ object UpdateManager {
         if (_progress.value != null) return
         _error.value = null
         _progress.value = 0f
+        preparing = false
         _sizeText.value = ""
         _ready.value = null
         installerShown = false
+        // Already downloaded and still the newest one? Then there is nothing to download again.
+        val app = appContext
+        if (app != null) {
+            val saved = apkFile(app)
+            val wanted = prefs().getInt("vc", Int.MAX_VALUE)
+            if (saved.exists() && (versionOf(app, saved) ?: 0) >= wanted && problemWith(saved) == null) {
+                _progress.value = null
+                _ready.value = saved
+                return
+            }
+        }
+        startWatchdog()
         // Ask the channel again first: file ids change between app starts.
         check { ok ->
             scope.launch {
+                if (_progress.value == null) return@launch
                 if (!ok || updateFileId == 0) {
                     _progress.value = null
                     _error.value = "Could not reach the update. Check your internet and try again."
@@ -285,6 +318,26 @@ object UpdateManager {
         }
     }
 
+    /** Stops an endless "Connecting…": after a minute without any new data, offer to try again. */
+    private fun startWatchdog() {
+        watchdog?.cancel()
+        watchdog = scope.launch {
+            var last = -1f
+            var idle = 0
+            while (_progress.value != null) {
+                delay(5_000)
+                val now = _progress.value ?: break
+                idle = if (now == last && !preparing) idle + 1 else 0
+                last = now
+                if (idle >= 12) {
+                    downloadJob?.cancel()
+                    _progress.value = null
+                    _error.value = "The download stopped. Check your internet and tap Update again."
+                }
+            }
+        }
+    }
+
     /**
      * Copies the downloaded file to a fixed place with a ".apk" name, checks the copy and only then
      * offers Install. A broken or missing download is thrown away so the next try starts fresh.
@@ -292,7 +345,7 @@ object UpdateManager {
     private fun prepare(f: TdApi.File) {
         val app = appContext ?: return
         scope.launch {
-            val apk = File(app.cacheDir, "update/tgmedia-update.apk")
+            val apk = apkFile(app)
             val problem = withContext(Dispatchers.IO) {
                 runCatching {
                     val source = File(f.local.path)
@@ -306,12 +359,14 @@ object UpdateManager {
                 }.getOrElse { "Could not prepare the update: ${it.message}" }
             }
             _progress.value = null
+            downloadJob?.cancel()
+            // Keep one copy only: Telegram's own copy is removed either way.
+            TelegramAuth.request(TdApi.DeleteFile(f.id)) { }
             if (problem == null) {
                 _ready.value = apk
             } else {
+                apk.delete()
                 _error.value = problem
-                TelegramAuth.request(TdApi.DeleteFile(f.id)) { }
-                downloadJob?.cancel()
             }
         }
     }
