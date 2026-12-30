@@ -1,3 +1,5 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -23,7 +25,7 @@ val releaseCertSha256: String = System.getenv("RELEASE_CERT_SHA256")?.trim() ?: 
 val releaseKeystoreFile: File? = if (releaseKeystoreBase64.isNotEmpty()) {
     File(layout.buildDirectory.get().asFile, "release.keystore").apply {
         parentFile?.mkdirs()
-        writeBytes(java.util.Base64.getDecoder().decode(releaseKeystoreBase64))
+        writeBytes(Base64.getDecoder().decode(releaseKeystoreBase64))
     }
 } else null
 
