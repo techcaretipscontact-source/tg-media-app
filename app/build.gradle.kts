@@ -12,6 +12,21 @@ val tgAdminUserId: Long = System.getenv("TG_ADMIN_USER_ID")?.trim()?.toLongOrNul
 val tgConfigChannelId: Long = System.getenv("TG_CONFIG_CHANNEL_ID")?.trim()?.toLongOrNull() ?: 0L
 val tgConfigChannelUsername: String = (System.getenv("TG_CONFIG_CHANNEL_USERNAME")?.trim() ?: "").removePrefix("https://t.me/").removePrefix("@")
 
+// New release signing key (replaces the old one that was committed to the repo). Needed only for
+// the "release" build type below; a local debug build with none of these secrets set still works,
+// it just will not match RELEASE_CERT_SHA256, which only disables the self-check, not the build.
+val releaseKeystoreBase64: String = System.getenv("RELEASE_KEYSTORE_BASE64")?.trim() ?: ""
+val releaseKeystorePassword: String = System.getenv("RELEASE_KEYSTORE_PASSWORD")?.trim() ?: ""
+val releaseKeyAlias: String = System.getenv("RELEASE_KEY_ALIAS")?.trim() ?: ""
+val releaseKeyPassword: String = System.getenv("RELEASE_KEY_PASSWORD")?.trim() ?: ""
+val releaseCertSha256: String = System.getenv("RELEASE_CERT_SHA256")?.trim() ?: ""
+val releaseKeystoreFile: File? = if (releaseKeystoreBase64.isNotEmpty()) {
+    File(layout.buildDirectory.get().asFile, "release.keystore").apply {
+        parentFile?.mkdirs()
+        writeBytes(java.util.Base64.getDecoder().decode(releaseKeystoreBase64))
+    }
+} else null
+
 android {
     namespace = "com.tgmedia.app"
     compileSdk = 35
@@ -29,6 +44,7 @@ android {
         buildConfigField("long", "TG_ADMIN_USER_ID", tgAdminUserId.toString() + "L")
         buildConfigField("long", "TG_CONFIG_CHANNEL_ID", tgConfigChannelId.toString() + "L")
         buildConfigField("String", "TG_CONFIG_CHANNEL_USERNAME", "\"" + tgConfigChannelUsername + "\"")
+        buildConfigField("String", "RELEASE_CERT_SHA256", "\"" + releaseCertSha256 + "\"")
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -54,6 +70,15 @@ android {
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
+        }
+        // Only configured when the GitHub Actions secrets are present (see build.yml).
+        if (releaseKeystoreFile != null) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
 
