@@ -16,7 +16,7 @@ fun UpdateAvailableBanner(info: UpdateManager.UpdateInfo) {
     val error by UpdateManager.downloadError.collectAsState()
     val ready by UpdateManager.readyToInstall.collectAsState()
     LaunchedEffect(ready) { ready?.let { UpdateManager.openInstaller(context, it) } }
-    Surface(tonalElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
+    Surface(tonalElevation = 4.dp, modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Update available: v${info.versionName}", style = MaterialTheme.typography.bodyMedium)
@@ -26,7 +26,7 @@ fun UpdateAvailableBanner(info: UpdateManager.UpdateInfo) {
                 CircularProgressIndicator(progress = { progress ?: 0f }, modifier = Modifier.size(24.dp))
             } else {
                 TextButton(onClick = { UpdateManager.remindLater() }) { Text("Later") }
-                Button(onClick = { UpdateManager.downloadAndInstall(info) }) { Text("Update") }
+                Button(onClick = { ready?.let { UpdateManager.openInstaller(context, it) } ?: UpdateManager.downloadAndInstall() }) { Text("Update") }
             }
         }
     }
@@ -57,12 +57,25 @@ fun UpdateBlockedScreen(info: UpdateManager.UpdateInfo) {
             if (progress != null) {
                 CircularProgressIndicator(progress = { progress ?: 0f })
             } else {
-                Button(onClick = { UpdateManager.downloadAndInstall(info) }) { Text("Update now") }
+                Button(onClick = { ready?.let { UpdateManager.openInstaller(context, it) } ?: UpdateManager.downloadAndInstall() }) { Text("Update now") }
             }
             error?.let {
                 Spacer(Modifier.height(12.dp))
                 Text(it, color = MaterialTheme.colorScheme.error, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
+        }
+    }
+}
+
+/** Shown when this copy of the app was not signed with the real key. */
+@Composable
+fun TamperedScreen() {
+    Scaffold { padding ->
+        Box(Modifier.fillMaxSize().padding(padding).padding(24.dp), contentAlignment = Alignment.Center) {
+            Text(
+                "This copy of TG Media has been changed and cannot be used. Please install the official app.",
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
         }
     }
 }
