@@ -147,7 +147,8 @@ object TelegramAuth {
 
     fun request(f: TdApi.Function<*>, onResult: (TdApi.Object?) -> Unit) {
         val c = client
-        if (c == null) {
+        // A blocked (outdated) app may only fetch its update.
+        if (c == null || !com.tgmedia.app.update.UpdateManager.allows(f)) {
             onResult(null)
             return
         }
