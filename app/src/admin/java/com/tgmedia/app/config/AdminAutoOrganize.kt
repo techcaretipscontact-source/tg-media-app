@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,7 +45,10 @@ private class Plan(
     val qualities: List<Pair<Long, List<QualityVariant>>>,
     val badges: List<Pair<Long, EpisodeBadge>>,
     val groups: List<SeriesGroup>,
-    val summary: String
+    val summary: String,
+    // Videos whose caption has numbers but no show name, and the names to pick from.
+    val nameless: List<Video>,
+    val names: List<String>
 ) {
     val isEmpty get() = qualities.isEmpty() && badges.isEmpty() && groups.isEmpty()
 }
@@ -57,6 +61,10 @@ internal fun AutoOrganizeDialog(onDismiss: () -> Unit) {
     var message by remember { mutableStateOf("Reading saved groups...") }
     var busy by remember { mutableStateOf(true) }
     var attempt by remember { mutableStateOf(0) }
+    var videos by remember { mutableStateOf<List<Video>>(emptyList()) }
+    // Names picked by hand for videos that have none in the caption.
+    var chosen by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
+    var naming by remember { mutableStateOf<Video?>(null) }
 
     LaunchedEffect(attempt) {
         busy = true
@@ -68,11 +76,12 @@ internal fun AutoOrganizeDialog(onDismiss: () -> Unit) {
             busy = false
             return@LaunchedEffect
         }
-        val videos = loadAllVideos { message = "Reading videos... " + it }
-        if (videos == null) {
+        val found = loadAllVideos { message = "Reading videos... " + it }
+        if (found == null) {
             message = "Could not read all videos. Wait a little, then try again."
         } else {
-            val made = makePlan(videos)
+            videos = found
+            val made = makePlan(found, chosen)
             plan = made
             message = made.summary
         }
@@ -90,12 +99,29 @@ internal fun AutoOrganizeDialog(onDismiss: () -> Unit) {
         }
     }
 
+    val target = naming
+    val current = plan
+    if (target != null && current != null) {
+        NameDialog(describe(target), current.names, onPick = { name ->
+            chosen = chosen + (target.id to name)
+            val made = makePlan(videos, chosen)
+            plan = made
+            message = made.summary
+            naming = null
+        }, onDismiss = { naming = null })
+    }
+
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("Auto organize") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(message, style = MaterialTheme.typography.bodySmall)
+                plan?.nameless?.take(50)?.forEach { v ->
+                    TextButton(onClick = { naming = v }, enabled = !busy) {
+                        Text("Choose name: " + describe(v))
+                    }
+                }
             }
         },
         confirmButton = {
@@ -107,6 +133,32 @@ internal fun AutoOrganizeDialog(onDismiss: () -> Unit) {
             }
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text("Close") } }
+    )
+}
+
+/** "S3 E11 480p FanDub" */
+private fun describe(v: Video): String {
+    val p = v.parsed ?: return "Video"
+    val number = if (p.episode != null) "S" + p.season + " E" + p.episode else "Movie"
+    return number + " " + (p.quality ?: v.height) + "p" + (if (p.isFanDub) " FanDub" else "")
+}
+
+@Composable
+private fun NameDialog(title: String, names: List<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    var typed by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(value = typed, onValueChange = { typed = it }, label = { Text("Show name") })
+                names.forEach { n -> TextButton(onClick = { onPick(n) }) { Text(n) } }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onPick(typed.trim()) }, enabled = typed.isNotBlank()) { Text("Use name") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 
@@ -144,22 +196,53 @@ private fun sideOf(width: Int, height: Int): Int {
     return tiers.firstOrNull { (s, l) -> short >= s * 0.92 || long >= l * 0.92 }?.first ?: short
 }
 
-private fun makePlan(videos: List<Video>): Plan {
+private const val MOVIE_SUFFIX = " (Movie)"
+
+/** The same show written a little differently must give the same key. */
+private fun nameKey(name: String): String =
+    name.lowercase().replace('\u2019', '\'').replace(Regex("\\s+"), " ").trim()
+
+/** One group: a show, as fan dub or not, as movie or not. */
+private data class ShowKey(val name: String, val fanDub: Boolean, val movie: Boolean) {
+    val kind: String get() = if (fanDub) GroupKind.FANDUB else if (movie) GroupKind.MOVIE else GroupKind.SERIES
+}
+
+private data class EpisodeKey(val show: ShowKey, val season: Int?, val episode: Int?)
+
+private fun makePlan(videos: List<Video>, chosen: Map<Long, String>): Plan {
     val oldSets = QualityStore.sets
     val oldBadges = SeriesRepository.badges.value
+    val saved = SeriesRepository.series.value
     val newSets = ArrayList<Pair<Long, List<QualityVariant>>>()
     val newBadges = ArrayList<Pair<Long, EpisodeBadge>>()
     val mainOf = HashMap<Long, Long>()
     val numbers = HashMap<Long, EpisodeBadge>()
-    val shows = LinkedHashMap<String, ArrayList<Long>>()
-    val names = HashMap<String, String>()
+    val shows = LinkedHashMap<ShowKey, ArrayList<Long>>()
+    val names = HashMap<ShowKey, String>()
+    val nameless = ArrayList<Video>()
     var duplicates = 0
 
-    // Oldest first, so the first upload of a quality is the one that is kept.
-    val byEpisode = videos.filter { it.parsed != null }.sortedBy { it.id }.groupBy {
-        val p = it.parsed!!
-        Triple(p.show.lowercase(), p.season, p.episode)
+    // A video without a name that is already in a group keeps that group's name.
+    fun showName(v: Video): String {
+        val main = QualityStore.mainOf(v.id)
+        return chosen[v.id]
+            ?: v.parsed!!.show.ifEmpty { saved.firstOrNull { main in it.episodeIds }?.title?.removeSuffix(MOVIE_SUFFIX) ?: "" }
     }
+
+    val byEpisode = LinkedHashMap<EpisodeKey, ArrayList<Video>>()
+    // Oldest first, so the first upload of a quality is the one that is kept.
+    for (v in videos.filter { it.parsed != null }.sortedBy { it.id }) {
+        val p = v.parsed!!
+        val name = showName(v)
+        if (name.isBlank()) {
+            nameless.add(v)
+            continue
+        }
+        val show = ShowKey(nameKey(name), p.isFanDub, p.isMovie)
+        names.getOrPut(show) { name }
+        byEpisode.getOrPut(EpisodeKey(show, p.season, p.episode)) { ArrayList() }.add(v)
+    }
+
     for ((key, posts) in byEpisode) {
         // A set that already exists keeps its main video and its names.
         val existing = posts.map { QualityStore.mainOf(it.id) }.firstOrNull { oldSets.containsKey(it) }
@@ -183,22 +266,23 @@ private fun makePlan(videos: List<Video>): Plan {
         if (list.size > 1 && list.size != old.size) newSets.add(main to list)
         list.forEach { mainOf[it.messageId] = main }
 
-        val p = posts.first().parsed!!
-        val absolute = posts.firstNotNullOfOrNull { it.parsed!!.absolute }
-        val badge = EpisodeBadge(p.season, p.episode, absolute)
-        numbers[main] = badge
-        if (oldBadges[main] != badge) newBadges.add(main to badge)
-        shows.getOrPut(key.first) { ArrayList() }.add(main)
-        names[key.first] = p.show
+        if (key.episode != null) {
+            val absolute = posts.firstNotNullOfOrNull { it.parsed!!.absolute }
+            val badge = EpisodeBadge(key.season, key.episode, absolute)
+            numbers[main] = badge
+            if (oldBadges[main] != badge) newBadges.add(main to badge)
+        }
+        shows.getOrPut(key.show) { ArrayList() }.add(main)
     }
 
     val groups = ArrayList<SeriesGroup>()
     val lines = ArrayList<String>()
-    val saved = SeriesRepository.series.value
     var stamp = System.currentTimeMillis()
     for ((key, mains) in shows) {
-        val name = names.getValue(key)
-        val old = saved.firstOrNull { it.title.trim().lowercase() == key }
+        // A fan dub movie and a fan dub series share one section, so the movie says so in its name.
+        val suffix = if (key.movie && key.fanDub) MOVIE_SUFFIX else ""
+        val name = names.getValue(key) + suffix
+        val old = saved.firstOrNull { nameKey(it.title) == nameKey(name) && it.kind == key.kind }
         val before = old?.episodeIds.orEmpty()
         val all = (before.map { mainOf[it] ?: it } + mains).distinct()
         val sorted = all.sortedWith(
@@ -209,12 +293,13 @@ private fun makePlan(videos: List<Video>): Plan {
         )
         if (old != null && sorted == before) continue
         val sid = old?.id ?: java.lang.Long.toString(stamp++, 36)
-        groups.add(SeriesGroup(sid, old?.title ?: name, old?.coverFileId ?: 0, sorted, old?.kind ?: GroupKind.SERIES))
-        val seasons = sorted.mapNotNull { (numbers[it] ?: oldBadges[it])?.season }.distinct().sorted()
-        lines.add(
-            (if (old == null) "NEW: " else "UPDATE: ") + name + "\n  " + sorted.size + " episodes, season " +
-                seasons.joinToString()
-        )
+        groups.add(SeriesGroup(sid, old?.title ?: name, old?.coverFileId ?: 0, sorted, key.kind))
+        val label = when (key.kind) {
+            GroupKind.FANDUB -> "FanDub"
+            GroupKind.MOVIE -> "Movie"
+            else -> "Series"
+        }
+        lines.add((if (old == null) "NEW " else "UPDATE ") + label + ": " + name + " (" + sorted.size + ")")
     }
 
     val unread = videos.filter { it.parsed == null }
@@ -227,10 +312,14 @@ private fun makePlan(videos: List<Video>): Plan {
     if (duplicates > 0) summary.append("\nSame quality twice (skipped): ").append(duplicates)
     if (unread.isNotEmpty()) {
         summary.append("\nCaption not understood: ").append(unread.size)
-        unread.take(10).forEach { summary.append("\n  - ").append(it.caption.take(60).ifBlank { "(no caption)" }) }
+        unread.take(10).forEach {
+            summary.append("\n  - ").append(it.caption.replace('\n', ' ').take(60).ifBlank { "(no caption)" })
+        }
     }
+    if (nameless.isNotEmpty()) summary.append("\nNo name in caption: ").append(nameless.size)
     if (groups.isEmpty() && newSets.isEmpty() && newBadges.isEmpty()) summary.append("\nNothing new to save.")
-    return Plan(newSets, newBadges, groups, summary.toString())
+    val known = (saved.map { it.title.removeSuffix(MOVIE_SUFFIX) } + names.values).distinctBy { nameKey(it) }.sorted()
+    return Plan(newSets, newBadges, groups, summary.toString(), nameless, known)
 }
 
 /** Sends links, then labels, then groups. Returns the problem, or null when all was saved. */
