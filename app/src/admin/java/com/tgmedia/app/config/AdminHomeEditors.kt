@@ -97,7 +97,7 @@ object HomeAdmin {
     }
 
     /** Both numbers empty removes the badge. */
-    fun saveBadge(id: Long, season: Int?, episode: Int?, onDone: (Boolean, String?) -> Unit) {
+    fun saveBadge(id: Long, season: Int?, episode: Int?, absolute: Int? = null, onDone: (Boolean, String?) -> Unit) {
         val json = JSONObject()
         json.put("type", "badge")
         json.put("id", id)
@@ -106,6 +106,7 @@ object HomeAdmin {
         } else {
             if (season != null) json.put("s", season)
             if (episode != null) json.put("e", episode)
+            if (absolute != null) json.put("a", absolute)
         }
         send(json, onDone)
     }
@@ -167,19 +168,21 @@ private fun BadgeDialog(messageId: Long, badge: EpisodeBadge?, onDismiss: () -> 
     val scope = rememberCoroutineScope()
     var season by remember { mutableStateOf(badge?.season?.toString() ?: "") }
     var episode by remember { mutableStateOf(badge?.episode?.toString() ?: "") }
+    var total by remember { mutableStateOf(badge?.absolute?.toString() ?: "") }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     fun save() {
+        val a = total.toIntOrNull()
         val s = season.toIntOrNull()
         val e = episode.toIntOrNull()
         saving = true
         error = null
-        HomeAdmin.saveBadge(messageId, s, e) { ok, err ->
+        HomeAdmin.saveBadge(messageId, s, e, a) { ok, err ->
             scope.launch {
                 saving = false
                 if (ok) {
-                    SeriesRepository.setBadgeLocal(messageId, if (s == null && e == null) null else EpisodeBadge(s, e))
+                    SeriesRepository.setBadgeLocal(messageId, if (s == null && e == null) null else EpisodeBadge(s, e, a))
                     SeriesAdmin.refreshLater()
                     onDismiss()
                 } else {
@@ -214,6 +217,15 @@ private fun BadgeDialog(messageId: Long, badge: EpisodeBadge?, onDismiss: () -> 
                         modifier = Modifier.weight(1f)
                     )
                 }
+                OutlinedTextField(
+                    value = total,
+                    onValueChange = { v -> total = v.filter { it.isDigit() }.take(9) },
+                    label = { Text("Total episode number") },
+                    singleLine = true,
+                    enabled = !saving,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "Any numbers work. Fill both for S1 E6, only Episode for E6, only Season for S1. " +
