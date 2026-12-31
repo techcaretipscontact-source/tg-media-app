@@ -31,14 +31,15 @@ data class SeriesGroup(
 )
 
 /** Season and episode numbers the admin typed for one video. Either or both may be missing. */
-data class EpisodeBadge(val season: Int?, val episode: Int?) {
-    /** "S1 E6", "E6", "S2", or null when there is nothing to show. */
+data class EpisodeBadge(val season: Int?, val episode: Int?, val absolute: Int? = null) {
+    /** "S19 E20 (413)", "S1 E6", "E6", "S2", or null when there is nothing to show. */
     fun label(): String? {
         val s = season
         val e = episode
+        val total = absolute?.let { " (" + it + ")" } ?: ""
         return when {
-            s != null && e != null -> "S" + s + " E" + e
-            e != null -> "E" + e
+            s != null && e != null -> "S" + s + " E" + e + total
+            e != null -> "E" + e + total
             s != null -> "S" + s
             else -> null
         }
@@ -80,7 +81,11 @@ object GroupSelection {
 //   cover:   photo message with caption {"type":"cover","sid":"abc"}
 //   hero:    photo message with caption {"type":"hero","sid":"abc"}  (text with "clear":true removes it)
 //   home:    {"type":"home","featured":["abc","def"],"latest":[11,22,33]}
-//   badge:   {"type":"badge","id":11,"s":1,"e":6}  ("clear":true removes it)
+//   badge:   {"type":"badge","id":11,"s":1,"e":6,"a":413}  ("clear":true removes it)
+//   badges:  {"type":"badges","list":[[id,season,episode,absolute]]}  (0 means no number)
+//   qualities: {"type":"qualities","list":[{"id":11,"v":[...]}]}
+// A long group is split: first {"type":"eps","sid":"abc","ver":"x","n":0,"eps":[...]} messages,
+// then the "series" message with "ver" and "parts" in place of "eps".
 // Messages arrive newest first, so the first value seen for a field wins.
 object SeriesRepository {
     private val _series = MutableStateFlow<List<SeriesGroup>>(emptyList())
@@ -103,6 +108,9 @@ object SeriesRepository {
         var eps: List<Long>? = null
         var cover = 0
         var kind: String? = null
+        // Set when the newest episode list is split into parts.
+        var ver: String? = null
+        var parts = 0
     }
 
     private class Collected {
@@ -113,6 +121,8 @@ object SeriesRepository {
         val qualities = HashMap<Long, List<QualityVariant>>()
         // 0 means the photo was removed.
         val heroes = HashMap<String, Int>()
+        // Key: sid|ver, then part number.
+        val epsParts = HashMap<String, HashMap<Int, List<Long>>>()
     }
 
     fun refresh(onDone: (Boolean) -> Unit = {}) {
@@ -174,7 +184,14 @@ object SeriesRepository {
         val result = ArrayList<SeriesGroup>()
         for ((sid, a) in c.groups) {
             val t = a.title
-            val eps = a.eps?.map { QualityStore.mainOf(it) }?.distinct()
+            val ver = a.ver
+            val full = if (ver == null) a.eps else {
+                val parts = c.epsParts[sid + "|" + ver]
+                if (parts != null && (0 until a.parts).all { it in parts }) {
+                    (0 until a.parts).flatMap { parts.getValue(it) }
+                } else null
+            }
+            val eps = full?.map { QualityStore.mainOf(it) }?.distinct()
             if (a.seen && !a.deleted && !t.isNullOrBlank() && !eps.isNullOrEmpty()) {
                 result.add(SeriesGroup(sid, t, a.cover, eps, GroupKind.normalize(a.kind)))
             }
@@ -271,23 +288,39 @@ object SeriesRepository {
                     } else {
                         val s = if (obj.has("s") && !obj.isNull("s")) obj.getInt("s") else null
                         val e = if (obj.has("e") && !obj.isNull("e")) obj.getInt("e") else null
-                        c.badges[id] = EpisodeBadge(s, e)
+                        val total = if (obj.has("a") && !obj.isNull("a")) obj.getInt("a") else null
+                        c.badges[id] = EpisodeBadge(s, e, total)
                     }
                 }
                 return
             }
 
-            if (type == "quality" && content is TdApi.MessageText) {
-                val id = obj.optLong("id", 0L)
-                if (id != 0L && !c.qualities.containsKey(id)) {
-                    val arr = obj.getJSONArray("v")
-                    c.qualities[id] = (0 until arr.length()).map {
-                        val v = arr.getJSONObject(it)
-                        val q = v.getString("q")
-                        val h = v.optInt("h", 0)
-                        if (h > 0) QualityVariant(v.getLong("id"), q, h) else QualityVariant(v.getLong("id"), q)
+            if (type == "badges" && content is TdApi.MessageText) {
+                val list = obj.getJSONArray("list")
+                for (i in 0 until list.length()) {
+                    val b = list.getJSONArray(i)
+                    val id = b.getLong(0)
+                    if (!c.badges.containsKey(id)) {
+                        c.badges[id] = EpisodeBadge(
+                            b.optInt(1, 0).takeIf { it > 0 },
+                            b.optInt(2, 0).takeIf { it > 0 },
+                            b.optInt(3, 0).takeIf { it > 0 }
+                        )
                     }
                 }
+                return
+            }
+
+            if (type == "qualities" && content is TdApi.MessageText) {
+                val list = obj.getJSONArray("list")
+                for (i in 0 until list.length()) {
+                    absorbQuality(list.getJSONObject(i), c)
+                }
+                return
+            }
+
+            if (type == "quality" && content is TdApi.MessageText) {
+                absorbQuality(obj, c)
                 return
             }
 
@@ -303,6 +336,13 @@ object SeriesRepository {
                 }
                 return
             }
+            if (type == "eps" && content is TdApi.MessageText) {
+                val arr = obj.getJSONArray("eps")
+                val key = sid + "|" + obj.getString("ver")
+                c.epsParts.getOrPut(key) { HashMap() }[obj.getInt("n")] =
+                    (0 until arr.length()).map { arr.getLong(it) }
+                return
+            }
             if (type == "series" && content is TdApi.MessageText) {
                 val a = c.groups.getOrPut(sid) { Acc() }
                 if (!a.seen) {
@@ -315,7 +355,12 @@ object SeriesRepository {
                 if (a.kind == null && obj.has("kind")) {
                     a.kind = obj.optString("kind")
                 }
-                if (a.eps == null && obj.has("eps")) {
+                // An older full list must not replace a newer split one, and the other way round.
+                if (a.eps == null && a.ver == null && obj.has("parts")) {
+                    a.ver = obj.getString("ver")
+                    a.parts = obj.getInt("parts")
+                }
+                if (a.eps == null && a.ver == null && obj.has("eps")) {
                     val arr = obj.getJSONArray("eps")
                     val list = ArrayList<Long>()
                     for (i in 0 until arr.length()) {
@@ -331,6 +376,18 @@ object SeriesRepository {
             }
         } catch (t: Throwable) {
             // not one of our messages, ignore
+        }
+    }
+
+    private fun absorbQuality(obj: JSONObject, c: Collected) {
+        val id = obj.optLong("id", 0L)
+        if (id == 0L || c.qualities.containsKey(id)) return
+        val arr = obj.getJSONArray("v")
+        c.qualities[id] = (0 until arr.length()).map {
+            val v = arr.getJSONObject(it)
+            val q = v.getString("q")
+            val h = v.optInt("h", 0)
+            if (h > 0) QualityVariant(v.getLong("id"), q, h) else QualityVariant(v.getLong("id"), q)
         }
     }
 }
