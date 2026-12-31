@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.foundation.layout.width
+import com.tgmedia.app.downloads.absoluteFromTitle
 import com.tgmedia.app.downloads.numberFromTitle
 import com.tgmedia.app.ui.components.glassSurface
 import com.tgmedia.app.ui.components.glassGloss
@@ -480,7 +481,9 @@ fun StreamingPlayerScreen(
             val badge = badges[item.messageId]
             // Offline there are no badges, so the number saved in the title is used.
             val saved = if (offline) numberFromTitle(item.caption) else null
-            val label = (badge?.episode ?: saved?.second ?: (idx + 1)).let { n -> if (n < 10) "0" + n else n.toString() }
+            val number = (badge?.episode ?: saved?.second ?: (idx + 1)).let { n -> if (n < 10) "0" + n else n.toString() }
+            val total = badge?.absolute ?: if (offline) absoluteFromTitle(item.caption) else null
+            val label = if (total != null) number + " (" + total + ")" else number
             EpisodeChipInfo(item, idx, badge?.season ?: saved?.first, label)
         }
     }
