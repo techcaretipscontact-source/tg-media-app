@@ -132,9 +132,9 @@ internal fun BulkLabelDialog(episodeIds: List<Long>, onDismiss: () -> Unit) {
                 message = "Saving " + (i + 1) + " of " + ids.size + "..."
                 // A field left empty keeps the number the video already has.
                 val old = SeriesRepository.badges.value[id]
-                val badge = EpisodeBadge(s ?: old?.season, if (first != null) first + i else old?.episode)
+                val badge = EpisodeBadge(s ?: old?.season, if (first != null) first + i else old?.episode, old?.absolute)
                 val result = suspendCoroutine<Pair<Boolean, String?>> { next ->
-                    HomeAdmin.saveBadge(id, badge.season, badge.episode) { ok, err -> next.resume(ok to err) }
+                    HomeAdmin.saveBadge(id, badge.season, badge.episode, badge.absolute) { ok, err -> next.resume(ok to err) }
                 }
                 if (!result.first) {
                     problem = result.second ?: "Failed to save."
