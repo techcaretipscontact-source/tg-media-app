@@ -1,6 +1,7 @@
 package com.tgmedia.app.telegram
 
 import com.tgmedia.app.BuildConfig
+import com.tgmedia.app.series.CaptionParser
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -373,7 +374,7 @@ object ChannelRepository {
             is TdApi.MessageVideo -> MediaItem(
                 messageId = m.id,
                 isVideo = true,
-                caption = c.caption?.text ?: "",
+                caption = shownName(c.caption?.text ?: ""),
                 date = m.date,
                 sizeBytes = sizeOf(c.video?.video),
                 durationSec = c.video?.duration ?: 0,
@@ -404,6 +405,16 @@ object ChannelRepository {
             }
             else -> null
         }
+    }
+
+    /** Viewers see only the show's name. The admin app also keeps the numbers, to tell videos apart. */
+    private fun shownName(caption: String): String {
+        val p = CaptionParser.parse(caption) ?: return caption
+        if (!BuildConfig.APPLICATION_ID.endsWith(".admin")) return p.show
+        val number = if (p.episode != null) "S" + p.season + " E" + p.episode else ""
+        val quality = p.quality?.let { it.toString() + "p" } ?: ""
+        val dub = if (p.isFanDub) "FanDub" else ""
+        return listOf(p.show, number, quality, dub).filter { it.isNotEmpty() }.joinToString(" ")
     }
 
     private fun sizeOf(f: TdApi.File?): Long {
