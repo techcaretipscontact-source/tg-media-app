@@ -4,14 +4,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -35,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -120,8 +120,10 @@ internal fun AutoOrganizeDialog(onDismiss: () -> Unit) {
         onDismissRequest = { if (!busy) { if (open != null) open = null else onDismiss() } },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            Column(modifier = Modifier.statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp)) {
+        // A full-size dialog can be taller than what the phone shows, which hides the end of a list.
+        val height = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
+        Surface(modifier = Modifier.fillMaxWidth().height(height)) {
+            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { if (open != null) open = null else onDismiss() }, enabled = !busy) {
                         Text(if (open != null) "Back" else "Close")
@@ -185,7 +187,7 @@ private fun GroupList(
     val changed = draft.groups.filter { it.dirty }
     val others = draft.groups.filter { !it.dirty }
     var showOthers by remember { mutableStateOf(false) }
-    LazyColumn(modifier = modifier.fillMaxWidth()) {
+    LazyColumn(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 48.dp)) {
         item { Text(draft.report, style = MaterialTheme.typography.bodySmall) }
         item { Heading("To save (" + changed.size + ")") }
         items(changed, key = { it.sid }) { g ->
@@ -256,7 +258,7 @@ private fun GroupEditor(
         }
     }
 
-    LazyColumn(modifier = modifier.fillMaxWidth()) {
+    LazyColumn(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 48.dp)) {
         item {
             OutlinedTextField(
                 value = group.name,
