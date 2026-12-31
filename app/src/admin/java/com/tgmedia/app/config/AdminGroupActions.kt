@@ -51,14 +51,22 @@ import org.drinkless.tdlib.TdApi
 import org.json.JSONArray
 import org.json.JSONObject
 
-private const val MAX_EPISODES = 250
+private const val MAX_EPISODES = 3000
+
+/** Ids per message. A longer list is split, because one message holds about 4000 characters. */
+private const val EPS_PER_MESSAGE = 200
 
 /** Top bar button: starts or cancels picking videos for a new group. */
 @Composable
 fun AdminGroupButton() {
     val isAdmin by AdminChecker.isAdmin.collectAsState()
     val active by GroupSelection.active.collectAsState()
+    var auto by remember { mutableStateOf(false) }
     if (!isAdmin) return
+    if (auto) AutoOrganizeDialog(onDismiss = { auto = false })
+    if (!active) {
+        TextButton(onClick = { auto = true }) { Text("Auto") }
+    }
     TextButton(onClick = { if (active) GroupSelection.cancel() else GroupSelection.start() }) {
         Text(if (active) "Cancel" else "Group")
     }
@@ -351,17 +359,42 @@ object SeriesAdmin {
         json.put("sid", sid)
         json.put("title", title)
         json.put("kind", kind)
-        json.put("eps", JSONArray(episodeIds))
-        val text = json.toString()
+        // Parts go first, so the group message never points at parts that are not there.
+        val parts = ArrayList<String>()
+        if (episodeIds.size > EPS_PER_MESSAGE) {
+            val ver = java.lang.Long.toString(System.currentTimeMillis(), 36)
+            episodeIds.chunked(EPS_PER_MESSAGE).forEachIndexed { n, ids ->
+                val part = JSONObject().put("type", "eps").put("sid", sid).put("ver", ver)
+                parts.add(part.put("n", n).put("eps", JSONArray(ids)).toString())
+            }
+            json.put("ver", ver)
+            json.put("parts", parts.size)
+        } else {
+            json.put("eps", JSONArray(episodeIds))
+        }
+        parts.add(json.toString())
 
         if (coverPath == null) {
-            sendText(text, onDone)
+            sendAll(parts, 0, onDone)
         } else {
             sendCover(sid, coverPath) { ok, err ->
                 if (ok) {
-                    sendText(text, onDone)
+                    sendAll(parts, 0, onDone)
                 } else {
                     onDone(false, err)
+                }
+            }
+        }
+    }
+
+    private fun sendAll(texts: List<String>, index: Int, onDone: (Boolean, String?) -> Unit) {
+        sendText(texts[index]) { ok, err ->
+            if (!ok || index == texts.lastIndex) {
+                onDone(ok, err)
+            } else {
+                MainScope().launch {
+                    delay(1200)
+                    sendAll(texts, index + 1, onDone)
                 }
             }
         }
