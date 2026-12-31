@@ -2,7 +2,7 @@ package com.tgmedia.app.downloads
 
 import com.tgmedia.app.series.EpisodeBadge
 
-private val LEADING_NUMBER = Regex("^(?:S(\\d+) )?(?:E|EP )(\\d+)(?: · |$)")
+private val LEADING_NUMBER = Regex("^(?:S(\\d+) )?(?:E|EP )(\\d+)(?: \\((\\d+)\\))?(?: · |$)")
 
 /** "S1 E6 · name", or only the number when there is no name. */
 fun episodeName(label: String?, name: String): String {
@@ -30,3 +30,6 @@ fun numberFromTitle(title: String): Pair<Int?, Int>? {
     val episode = m.groupValues[2].toIntOrNull() ?: return null
     return Pair(m.groupValues[1].toIntOrNull(), episode)
 }
+
+/** The total episode number, "(413)", read back from a saved title. */
+fun absoluteFromTitle(title: String): Int? = LEADING_NUMBER.find(title)?.groupValues?.get(3)?.toIntOrNull()
