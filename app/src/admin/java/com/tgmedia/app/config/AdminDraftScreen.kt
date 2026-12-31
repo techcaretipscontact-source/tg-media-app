@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -131,21 +132,25 @@ internal fun AutoOrganizeDialog(onDismiss: () -> Unit) {
                 if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
                 val d = draft
                 if (d != null) {
+                    // Above the list, so it can never end up below the edge of the screen.
+                    val shown = open?.let { d.group(it) }
+                    val ready = if (shown == null) d.groups.filter { it.dirty && !it.skipped }.map { it.sid }
+                        else if (shown.dirty) listOf(shown.sid) else emptyList()
+                    Button(
+                        onClick = { save(ready) },
+                        enabled = !busy && ready.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (shown == null) "Save all (" + ready.size + ")" else "Save this group")
+                    }
                     val group = open?.let { d.group(it) }
                     if (group == null) {
                         GroupList(d, busy, Modifier.weight(1f), onOpen = { open = it }, onChange = ::set)
-                        val ready = d.groups.filter { it.dirty && !it.skipped }.map { it.sid }
-                        TextButton(onClick = { save(ready) }, enabled = !busy && ready.isNotEmpty()) {
-                            Text("Save all (" + ready.size + ")")
-                        }
                     } else {
                         GroupEditor(d, group, busy, Modifier.weight(1f), onChange = { next ->
                             set(next)
                             if (next.group(group.sid) == null) open = null
                         })
-                        TextButton(onClick = { save(listOf(group.sid)) }, enabled = !busy && group.dirty) {
-                            Text("Save this group")
-                        }
                     }
                 }
             }
