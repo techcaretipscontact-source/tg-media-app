@@ -37,8 +37,8 @@ android {
         applicationId = "com.tgmedia.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.14.0"
+        versionCode = 15
+        versionName = "0.14.1"
 
         buildConfigField("int", "TG_API_ID", tgApiId.toString())
         buildConfigField("String", "TG_API_HASH", "\"" + tgApiHash + "\"")
