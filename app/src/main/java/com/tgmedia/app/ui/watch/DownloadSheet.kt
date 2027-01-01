@@ -205,7 +205,7 @@ fun DownloadSheet(
         val byId = loaded.associateBy { it.messageId }
         // Numbers for every id in the group - including one that failed to load - so Total/Missing
         // EP reflect the group's real numbering, not just what happened to load this time.
-        val numberOf = episodeIds.mapIndexed { index, id -> id to (badges[id]?.episode ?: (index + 1)) }.toMap()
+        val numberOf = episodeIds.mapIndexed { index, id -> id to (badges[id]?.episode ?: byId[id]?.number?.episode ?: (index + 1)) }.toMap()
         val allNumbers = numberOf.values.toList()
 
         // The qualities on offer across this group, best first.
@@ -230,7 +230,7 @@ fun DownloadSheet(
                 existing == DownloadState.Queued -> RowStatus.AlreadyHandled("Queued")
                 else -> RowStatus.Selectable
             }
-            val label = badges[id]?.label() ?: "EP $number"
+            val label = badges[id]?.label() ?: main.number?.label() ?: "EP $number"
             EpisodeRow(id = id, name = main.caption, quality = variant?.label, item = item, label = label, status = status)
         }
 
