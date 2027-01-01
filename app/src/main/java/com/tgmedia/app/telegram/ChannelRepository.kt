@@ -1,5 +1,6 @@
 package com.tgmedia.app.telegram
 
+import com.tgmedia.app.series.EpisodeBadge
 import com.tgmedia.app.BuildConfig
 import com.tgmedia.app.series.CaptionParser
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,7 +26,10 @@ data class MediaItem(
     val localPath: String? = null,
     // Phase 2: the video/photo file's own stable id (TdApi.File.remote.uniqueId), used to check
     // a saved download still points at the same real file before it is reused or overwritten.
-    val uniqueId: String = ""
+    val uniqueId: String = "",
+    // Season and episode read from the full caption, before it is shortened for viewers. Used
+    // when the admin has not saved a number for this video.
+    val number: EpisodeBadge? = null
 )
 
 sealed interface ChannelState {
@@ -375,6 +379,7 @@ object ChannelRepository {
                 messageId = m.id,
                 isVideo = true,
                 caption = shownName(c.caption?.text ?: ""),
+                number = numberIn(c.caption?.text ?: ""),
                 date = m.date,
                 sizeBytes = sizeOf(c.video?.video),
                 durationSec = c.video?.duration ?: 0,
@@ -405,6 +410,12 @@ object ChannelRepository {
             }
             else -> null
         }
+    }
+
+    private fun numberIn(caption: String): EpisodeBadge? {
+        val p = CaptionParser.parse(caption) ?: return null
+        if (p.episode == null) return null
+        return EpisodeBadge(p.season, p.episode, p.absolute)
     }
 
     /** Viewers see only the show's name. The admin app also keeps the numbers, to tell videos apart. */
