@@ -52,6 +52,48 @@ internal fun sortBySeasonEpisode(ids: List<Long>): List<Long> {
     )
 }
 
+/** Picks untouched videos to add to a quality set as more qualities. */
+@Composable
+internal fun AddQualityDialog(onAdd: (List<Long>) -> Unit, onDismiss: () -> Unit) {
+    val state by ChannelRepository.state.collectAsState()
+    val series by SeriesRepository.series.collectAsState()
+    var picked by remember { mutableStateOf(listOf<Long>()) }
+    val ready = state as? ChannelState.Ready
+
+    // So that videos uploaded after the app was opened are listed too.
+    LaunchedEffect(Unit) { ChannelRepository.refresh {} }
+
+    val grouped = series.flatMap { it.episodeIds }.toHashSet()
+    val sets = com.tgmedia.app.series.QualityStore.sets
+    val videos = ChannelRepository.videoItems().filter { it.messageId !in sets && it.messageId !in grouped }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add quality (" + picked.size + ")") },
+        text = {
+            LazyColumn(modifier = Modifier.height(360.dp)) {
+                items(videos, key = { it.messageId }) { item ->
+                    PickRow(
+                        text = item.caption.ifBlank { "Video " + item.messageId },
+                        order = picked.indexOf(item.messageId)
+                    ) { picked = picked.toggled(item.messageId) }
+                }
+                if (ready != null && !ready.endReached) {
+                    item(key = "more") {
+                        TextButton(onClick = { ChannelRepository.loadMore() }, enabled = !ready.loadingMore) {
+                            Text(if (ready.loadingMore) "Loading..." else "Load more videos")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onAdd(picked) }, enabled = picked.isNotEmpty()) { Text("Next") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
 /** Picks videos that are not in the group yet. They are returned in the order they were tapped. */
 @Composable
 internal fun AddEpisodesDialog(current: List<Long>, onAdd: (List<Long>) -> Unit, onDismiss: () -> Unit) {
@@ -59,13 +101,16 @@ internal fun AddEpisodesDialog(current: List<Long>, onAdd: (List<Long>) -> Unit,
     var picked by remember { mutableStateOf(listOf<Long>()) }
     val ready = state as? ChannelState.Ready
 
-    // So that videos uploaded after the app was opened are listed too.
-    LaunchedEffect(Unit) { ChannelRepository.refresh {} }
-
-    val videos = remember(state, current) {
-        val inGroup = current.toHashSet()
-        ChannelRepository.videoItems().filter { it.messageId !in inGroup }
+    // Only videos with a quality that are in no group yet.
+    val series by SeriesRepository.series.collectAsState()
+    val sets = com.tgmedia.app.series.QualityStore.sets
+    val free = remember(sets, series, current) {
+        val used = current.toHashSet()
+        series.forEach { used.addAll(it.episodeIds) }
+        sets.keys.filter { it !in used }.sortedDescending()
     }
+    var videos by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    LaunchedEffect(free) { ChannelRepository.fetchByIds(free) { videos = it } }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -83,12 +128,8 @@ internal fun AddEpisodesDialog(current: List<Long>, onAdd: (List<Long>) -> Unit,
                             order = picked.indexOf(item.messageId)
                         ) { picked = picked.toggled(item.messageId) }
                     }
-                    if (ready != null && !ready.endReached) {
-                        item(key = "more") {
-                            TextButton(onClick = { ChannelRepository.loadMore() }, enabled = !ready.loadingMore) {
-                                Text(if (ready.loadingMore) "Loading..." else "Load more videos")
-                            }
-                        }
+                    if (free.isEmpty()) {
+                        item(key = "none") { Text("Nothing in the Quality tab to add.") }
                     }
                 }
             }
@@ -191,7 +232,7 @@ internal fun BulkLabelDialog(episodeIds: List<Long>, onDismiss: () -> Unit) {
     )
 }
 
-private fun List<Long>.toggled(id: Long): List<Long> = if (id in this) this - id else this + id
+internal fun List<Long>.toggled(id: Long): List<Long> = if (id in this) this - id else this + id
 
 @Composable
 private fun NumberField(label: String, value: String, enabled: Boolean, modifier: Modifier, onChange: (String) -> Unit) {
@@ -208,7 +249,7 @@ private fun NumberField(label: String, value: String, enabled: Boolean, modifier
 
 /** [order] is the place in the selection, or -1 when not selected. */
 @Composable
-private fun PickRow(text: String, order: Int, onClick: () -> Unit) {
+internal fun PickRow(text: String, order: Int, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
