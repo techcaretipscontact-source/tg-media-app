@@ -14,5 +14,9 @@ fun AdminGroupBar() {
 }
 
 @Composable
+fun AdminQualityButton(main: Long) {
+}
+
+@Composable
 fun AdminSeriesActions(series: SeriesGroup, onDeleted: () -> Unit) {
 }
