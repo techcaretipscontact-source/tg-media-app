@@ -39,6 +39,30 @@ object CaptionParser {
     private val FAN_DUB = Regex("fan ?-?dub|un-?o?fficial|hq ?-?dub|dub(?:bed)? ?by", RegexOption.IGNORE_CASE)
     private val NOT_A_NAME = Regex("@|https?:|t\\.me/|\\bjoin\\b|powered by|dub(?:bed)? ?by", RegexOption.IGNORE_CASE)
 
+    // "(S- 01)" or "Season 2" at the end of a name.
+    private val SEASON_TAG = Regex(
+        "(?<![\\p{L}'\u2019])[\\(\\[]? ?(?:season|s) ?[-:.]? ?(\\d{1,2}) ?[\\)\\]]?$",
+        RegexOption.IGNORE_CASE
+    )
+    private val DECORATION = Regex("[\\p{So}\u2022\uFE0F\u200D\u20E3]+")
+
+    /** A show name without ticks, emoji, a season tag or a stray bracket. */
+    fun tidy(raw: String): String = strip(raw).replace(SEASON_TAG, "").trim(*EDGES)
+
+    private val EDGES = charArrayOf(' ', '-', '.', '_', '|', ':', '*', ',')
+
+    private fun strip(raw: String): String {
+        var name = raw.replace(DECORATION, " ").replace(SPACES, " ").trim(*EDGES)
+        for ((open, close) in listOf('(' to ')', '[' to ']')) {
+            if (name.count { it == open } != name.count { it == close }) {
+                name = name.replace(open.toString(), "").replace(close.toString(), "").trim(*EDGES)
+            }
+        }
+        return name
+    }
+
+    private fun seasonIn(raw: String): Int? = SEASON_TAG.find(strip(raw))?.groupValues?.get(1)?.toInt()
+
     /** Turns decorated letters (bold, italic, small capitals) into plain ones. */
     private fun plain(text: String): String {
         val n = Normalizer.normalize(text, Normalizer.Form.NFKC)
@@ -51,7 +75,7 @@ object CaptionParser {
     }
 
     private fun cleanName(raw: String): String {
-        val name = raw.trim(' ', '-', '.', '_', '|', ':', '*')
+        val name = tidy(raw)
         // A name written only in small capitals has no capital letters left, so add them.
         if (name.any { it.isUpperCase() }) return name
         return name.split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercaseChar() } }
@@ -113,7 +137,7 @@ object CaptionParser {
         if (!movie && episode == null) return null
         return ParsedCaption(
             cleanName(name),
-            if (movie) null else season ?: 1,
+            if (movie) null else season ?: seasonIn(name) ?: 1,
             if (movie) null else episode,
             null, quality, movie, fan
         )
