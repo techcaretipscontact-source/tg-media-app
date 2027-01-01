@@ -92,7 +92,7 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
         picked = emptySet()
     }
     // Phase 3: Cancel on an active download now asks first; this holds which one, if any.
-    var confirmCancelFor by remember { mutableStateOf<Int?>(null) }
+    var confirmCancelFor by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(Unit) { DownloadManager.refreshAll() }
 
@@ -209,7 +209,7 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
             if (active.isNotEmpty()) {
                 item(key = "activeTitle") { Heading("Active") }
                 items(active, key = { "a_" + it.messageId }) { e ->
-                    ActiveCard(e) { confirmCancelFor = e.fileId }
+                    ActiveCard(e) { confirmCancelFor = e.messageId }
                 }
             }
 
@@ -517,18 +517,18 @@ private fun ActiveCard(entry: DownloadEntry, onRequestCancel: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (entry.state) {
                     DownloadState.Running -> {
-                        ActionPill("Pause", true, Modifier.weight(1f)) { DownloadManager.pause(entry.fileId) }
+                        ActionPill("Pause", true, Modifier.weight(1f)) { DownloadManager.pause(entry.messageId) }
                         ActionPill("Cancel", false, Modifier.weight(1f), onRequestCancel)
                     }
                     DownloadState.Paused -> {
-                        ActionPill("Start", true, Modifier.weight(1f)) { DownloadManager.start(entry.fileId) }
+                        ActionPill("Start", true, Modifier.weight(1f)) { DownloadManager.start(entry.messageId) }
                         ActionPill("Cancel", false, Modifier.weight(1f), onRequestCancel)
                     }
                     DownloadState.Queued -> {
                         ActionPill("Cancel", false, Modifier.weight(1f), onRequestCancel)
                     }
                     DownloadState.Cancelled, DownloadState.Failed -> {
-                        ActionPill("Start", true, Modifier.weight(1f)) { DownloadManager.start(entry.fileId) }
+                        ActionPill("Start", true, Modifier.weight(1f)) { DownloadManager.start(entry.messageId) }
                         ActionPill("Remove", false, Modifier.weight(1f), onRequestCancel)
                     }
                     DownloadState.Done -> {
