@@ -14,6 +14,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
@@ -34,6 +35,10 @@ fun AuthScreen(modifier: Modifier = Modifier) {
     val state by TelegramAuth.state.collectAsState()
     val error by TelegramAuth.error.collectAsState()
 
+    // True while the person is typing another phone number from the code or password step.
+    var changingNumber by remember { mutableStateOf(false) }
+    val canChange = state is AuthState.WaitCode || state is AuthState.WaitPassword
+
     Column(
         modifier = modifier.fillMaxSize().imePadding().padding(24.dp),
         verticalArrangement = Arrangement.Center,
@@ -42,7 +47,20 @@ fun AuthScreen(modifier: Modifier = Modifier) {
         Text("TG Media", style = MaterialTheme.typography.headlineLarge)
         Spacer(Modifier.height(24.dp))
 
-        when (val s = state) {
+        if (changingNumber && canChange) {
+            InputStep(
+                title = "Enter the correct phone number",
+                label = "Phone number (+91...)",
+                button = "Next",
+                keyboard = KeyboardType.Phone,
+                secret = false,
+                onSubmit = {
+                    changingNumber = false
+                    TelegramAuth.submitPhone(it)
+                }
+            )
+            TextButton(onClick = { changingNumber = false }) { Text("Back") }
+        } else when (val s = state) {
             is AuthState.Starting -> CircularProgressIndicator()
             is AuthState.WaitPhone -> InputStep(
                 title = "Log in with your Telegram account",
@@ -80,6 +98,10 @@ fun AuthScreen(modifier: Modifier = Modifier) {
             }
             is AuthState.Unsupported -> Text("Unsupported login step: " + s.name)
             is AuthState.Failed -> Text(s.message, color = MaterialTheme.colorScheme.error)
+        }
+
+        if (canChange && !changingNumber) {
+            TextButton(onClick = { changingNumber = true }) { Text("Change number") }
         }
 
         val e = error
