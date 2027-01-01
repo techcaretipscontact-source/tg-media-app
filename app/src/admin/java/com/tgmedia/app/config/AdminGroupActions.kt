@@ -63,15 +63,42 @@ private const val EPS_PER_MESSAGE = 200
 fun AdminGroupButton() {
     val isAdmin by AdminChecker.isAdmin.collectAsState()
     val active by GroupSelection.active.collectAsState()
+    val tab by GroupSelection.tab.collectAsState()
     var auto by remember { mutableStateOf(false) }
     if (!isAdmin) return
     if (auto) AutoOrganizeDialog(onDismiss = { auto = false })
     if (!active) {
         TextButton(onClick = { auto = true }) { Text("Auto") }
     }
-    TextButton(onClick = { if (active) GroupSelection.cancel() else GroupSelection.start() }) {
-        Text(if (active) "Cancel" else "Group")
+    // Main groups are opened, not picked.
+    if (tab != 2) {
+        TextButton(onClick = { if (active) GroupSelection.cancel() else GroupSelection.start() }) {
+            Text(if (active) "Cancel" else "Select")
+        }
     }
+}
+
+/** On a quality card: rename, remove or unlink the qualities. */
+@Composable
+fun AdminQualityButton(main: Long) {
+    var open by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    var linking by remember { mutableStateOf<List<Long>?>(null) }
+    TextButton(onClick = { open = true }) { Text("Qualities") }
+    TextButton(onClick = { adding = true }) { Text("Add") }
+    if (open) QualityDialog(main = main, onDismiss = { open = false })
+    if (adding) {
+        AddQualityDialog(
+            onAdd = { new ->
+                adding = false
+                // The set's main video goes first, so its names are kept.
+                linking = listOf(main) + new
+            },
+            onDismiss = { adding = false }
+        )
+    }
+    val picked = linking
+    if (picked != null) QualityLinkDialog(ids = picked, onDismiss = { linking = null })
 }
 
 /** Bottom bar shown while picking videos. */
@@ -80,8 +107,8 @@ fun AdminGroupBar() {
     val isAdmin by AdminChecker.isAdmin.collectAsState()
     val active by GroupSelection.active.collectAsState()
     val selected by GroupSelection.selected.collectAsState()
+    val tab by GroupSelection.tab.collectAsState()
     var dialog by remember { mutableStateOf(false) }
-    var qualities by remember { mutableStateOf<Long?>(null) }
     var linking by remember { mutableStateOf<List<Long>?>(null) }
     if (!isAdmin || !active) return
 
@@ -91,25 +118,21 @@ fun AdminGroupBar() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                selected.size.toString() + " selected. Tap videos in episode order.",
+                selected.size.toString() + " selected. Tap in episode order.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.weight(1f)
             )
-            val linked = selected.size == 1 && com.tgmedia.app.series.QualityStore.sets.containsKey(selected[0])
-            TextButton(
-                onClick = { if (linked) qualities = selected[0] else linking = selected },
-                enabled = selected.size > 1 || linked
-            ) {
-                Text(if (linked) "Qualities" else "Quality")
-            }
-            Button(onClick = { dialog = true }, enabled = selected.isNotEmpty()) {
-                Text("Create group")
+            // All videos: give a quality first. Quality tab: make the main group.
+            if (tab == 1) {
+                Button(onClick = { dialog = true }, enabled = selected.isNotEmpty()) {
+                    Text("Main group")
+                }
+            } else {
+                Button(onClick = { linking = selected }, enabled = selected.isNotEmpty()) {
+                    Text("Quality")
+                }
             }
         }
-    }
-    val editing = qualities
-    if (editing != null) {
-        QualityDialog(main = editing, onDismiss = { qualities = null })
     }
     val picked = linking
     if (picked != null) {
@@ -261,7 +284,7 @@ private fun GroupDialog(
 
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text(if (sid == null) "Create group" else "Edit group") },
+        title = { Text(if (sid == null) "Create main group" else "Edit group") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
@@ -681,7 +704,7 @@ object QualityAdmin {
                     com.tgmedia.app.series.QualityStore.put(main, clean)
                     GroupSelection.cancel()
                     SeriesAdmin.refreshLater()
-                    toast(context, if (clean.size < 2) "Unlinked" else "Saved: " + clean.joinToString { it.label })
+                    toast(context, if (clean.isEmpty()) "Unlinked" else "Saved: " + clean.joinToString { it.label })
                 } else {
                     toast(context, err ?: "Failed to save.")
                 }
