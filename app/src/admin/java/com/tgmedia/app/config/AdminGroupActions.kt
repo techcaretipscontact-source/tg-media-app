@@ -84,7 +84,9 @@ fun AdminQualityButton(main: Long) {
     var open by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var linking by remember { mutableStateOf<List<Long>?>(null) }
-    TextButton(onClick = { open = true }) { Text("Qualities") }
+    if (main in com.tgmedia.app.series.QualityStore.sets) {
+        TextButton(onClick = { open = true }) { Text("Qualities") }
+    }
     TextButton(onClick = { adding = true }) { Text("Add") }
     if (open) QualityDialog(main = main, onDismiss = { open = false })
     if (adding) {
@@ -110,6 +112,7 @@ fun AdminGroupBar() {
     val tab by GroupSelection.tab.collectAsState()
     var dialog by remember { mutableStateOf(false) }
     var linking by remember { mutableStateOf<List<Long>?>(null) }
+    var joining by remember { mutableStateOf<List<Long>?>(null) }
     if (!isAdmin || !active) return
 
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
@@ -122,6 +125,9 @@ fun AdminGroupBar() {
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.weight(1f)
             )
+            TextButton(onClick = { joining = selected }, enabled = selected.isNotEmpty()) {
+                Text("Add to group")
+            }
             // All videos: give a quality first. Quality tab: make the main group.
             if (tab == 1) {
                 Button(onClick = { dialog = true }, enabled = selected.isNotEmpty()) {
@@ -137,6 +143,10 @@ fun AdminGroupBar() {
     val picked = linking
     if (picked != null) {
         QualityLinkDialog(ids = picked, onDismiss = { linking = null })
+    }
+    val adding = joining
+    if (adding != null) {
+        AddToGroupFlow(ids = adding, hasQuality = tab == 1, onDismiss = { joining = null })
     }
     if (dialog) {
         GroupDialog(
@@ -403,12 +413,16 @@ object SeriesAdmin {
         }
         parts.add(json.toString())
 
+        val done: (Boolean, String?) -> Unit = { ok, err ->
+            if (ok) ConfigCleanup.run(sid)
+            onDone(ok, err)
+        }
         if (coverPath == null) {
-            sendAll(parts, 0, onDone)
+            sendAll(parts, 0, done)
         } else {
             sendCover(sid, coverPath) { ok, err ->
                 if (ok) {
-                    sendAll(parts, 0, onDone)
+                    sendAll(parts, 0, done)
                 } else {
                     onDone(false, err)
                 }
@@ -434,7 +448,10 @@ object SeriesAdmin {
         json.put("type", "series")
         json.put("sid", sid)
         json.put("deleted", true)
-        sendText(json.toString(), onDone)
+        sendText(json.toString()) { ok, err ->
+            if (ok) ConfigCleanup.run(sid)
+            onDone(ok, err)
+        }
     }
 
     fun refreshLater() {
@@ -556,7 +573,7 @@ private fun sizeText(bytes: Long, width: Int, height: Int): String {
  * Auto detect fills them, and OK saves.
  */
 @Composable
-private fun QualityLinkDialog(ids: List<Long>, onDismiss: () -> Unit) {
+internal fun QualityLinkDialog(ids: List<Long>, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val store = com.tgmedia.app.series.QualityStore
     val first = ids.first()
