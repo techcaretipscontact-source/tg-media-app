@@ -260,7 +260,10 @@ private fun saveNewEpisodes(context: Context, sid: String, ids: List<Long>, vari
 fun AdminGroupCardActions(series: SeriesGroup) {
     val context = LocalContext.current
     var adding by remember { mutableStateOf(false) }
+    var seasons by remember { mutableStateOf(false) }
+    if (seasons) SeasonsDialog(series = series, onDismiss = { seasons = false })
     Row {
+        TextButton(onClick = { seasons = true }) { Text("Seasons") }
         TextButton(onClick = { adding = true }) { Text("Add episodes") }
         AdminSeriesActions(series = series, onDeleted = {})
     }
