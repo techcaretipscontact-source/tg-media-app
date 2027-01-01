@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -64,6 +65,8 @@ internal fun AutoOrganizeDialog(onDismiss: () -> Unit) {
     var scan by remember { mutableStateOf(0) }
     var open by remember { mutableStateOf<String?>(null) }
     var askRescan by remember { mutableStateOf(false) }
+    var askAi by remember { mutableStateOf(false) }
+    var editKey by remember { mutableStateOf(false) }
 
     fun set(d: Draft) {
         draft = d
@@ -116,6 +119,28 @@ internal fun AutoOrganizeDialog(onDismiss: () -> Unit) {
         }
     }
 
+    // The draft is replaced only when the AI finished without a problem.
+    fun runAi() {
+        busy = true
+        scope.launch {
+            val videos = loadAllVideos { message = "Reading videos... " + it }
+            if (videos == null) {
+                message = "Could not read all videos. Wait a little, then try again."
+            } else {
+                val result = AdminAi.read(context, videos) { message = it }
+                if (result.problem != null) {
+                    message = result.problem
+                } else {
+                    open = null
+                    set(buildDraft(result.videos))
+                    message = "AI read " + result.read + " captions and fixed " + result.renamed +
+                        " names. Check them before saving."
+                }
+            }
+            busy = false
+        }
+    }
+
     Dialog(
         onDismissRequest = { if (!busy) { if (open != null) open = null else onDismiss() } },
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -130,6 +155,13 @@ internal fun AutoOrganizeDialog(onDismiss: () -> Unit) {
                     }
                     Text("Draft", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                     TextButton(onClick = { askRescan = true }, enabled = !busy) { Text("Rescan") }
+                }
+                Row {
+                    TextButton(
+                        onClick = { if (AdminAi.key(context).isEmpty()) editKey = true else askAi = true },
+                        enabled = !busy && draft != null
+                    ) { Text("Read with AI") }
+                    TextButton(onClick = { editKey = true }, enabled = !busy) { Text("AI key") }
                 }
                 if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall)
                 val d = draft
@@ -159,6 +191,23 @@ internal fun AutoOrganizeDialog(onDismiss: () -> Unit) {
         }
     }
 
+    if (editKey) {
+        KeyDialog(onDismiss = { editKey = false })
+    }
+    if (askAi) {
+        AlertDialog(
+            onDismissRequest = { askAi = false },
+            title = { Text("Read with AI?") },
+            text = { Text("Captions are sent to Google. Draft edits that are not saved will be lost.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    askAi = false
+                    runAi()
+                }) { Text("Start") }
+            },
+            dismissButton = { TextButton(onClick = { askAi = false }) { Text("Cancel") } }
+        )
+    }
     if (askRescan) {
         AlertDialog(
             onDismissRequest = { askRescan = false },
@@ -174,6 +223,44 @@ internal fun AutoOrganizeDialog(onDismiss: () -> Unit) {
             dismissButton = { TextButton(onClick = { askRescan = false }) { Text("Cancel") } }
         )
     }
+}
+
+@Composable
+private fun KeyDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var key by remember { mutableStateOf("") }
+    var model by remember { mutableStateOf(AdminAi.model(context)) }
+    val saved = remember { AdminAi.key(context) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("AI key") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = key,
+                    onValueChange = { key = it },
+                    label = { Text(if (saved.isEmpty()) "Gemini API key" else "New key (empty keeps the saved one)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = model,
+                    onValueChange = { model = it },
+                    label = { Text("Model") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                AdminAi.save(context, key.ifBlank { saved }, model)
+                onDismiss()
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable
