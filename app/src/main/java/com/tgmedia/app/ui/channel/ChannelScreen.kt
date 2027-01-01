@@ -44,6 +44,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.tgmedia.app.config.AdminChecker
 import com.tgmedia.app.config.AdminEditAction
 import com.tgmedia.app.ui.components.pressable
 import com.tgmedia.app.ui.components.pressableCard
@@ -74,6 +75,10 @@ fun ChannelScreen(
 ) {
     val state by ChannelRepository.state.collectAsState()
     val series by SeriesRepository.series.collectAsState()
+    val isAdmin by AdminChecker.isAdmin.collectAsState()
+    val adminTab by GroupSelection.tab.collectAsState()
+    // Null outside the admin app, which has no tabs.
+    val tab = if (isAdmin) adminTab else null
 
     LaunchedEffect(Unit) {
         if (ChannelRepository.state.value !is ChannelState.Ready) ChannelRepository.connect()
@@ -123,6 +128,7 @@ fun ChannelScreen(
 
         if (state is ChannelState.Ready) {
             SearchBox()
+            if (tab != null) AdminTabBar(tab)
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -137,7 +143,11 @@ fun ChannelScreen(
                 is ChannelState.Failed -> CenterBox {
                     Text(s.message, color = MaterialTheme.colorScheme.error)
                 }
-                is ChannelState.Ready -> ReadyList(s, series, onPlayVideo, onSaveOffline, onOpenSeries)
+                is ChannelState.Ready -> when (tab) {
+                    1 -> QualityTab(s.query, series, onPlayVideo)
+                    2 -> MainGroupTab(s.query, series, onOpenSeries)
+                    else -> ReadyList(s, series, tab == 0, onPlayVideo, onSaveOffline, onOpenSeries)
+                }
             }
         }
 
@@ -190,6 +200,8 @@ private fun CenterBox(content: @Composable () -> Unit) {
 private fun ReadyList(
     s: ChannelState.Ready,
     series: List<SeriesGroup>,
+    // The admin's "All videos" tab: only videos with no quality and no group.
+    untouchedOnly: Boolean,
     onPlayVideo: (fileId: Int) -> Unit,
     onSaveOffline: (fileId: Int, sizeBytes: Long, title: String) -> Unit,
     onOpenSeries: (seriesId: String) -> Unit
@@ -202,9 +214,13 @@ private fun ReadyList(
     val picking = com.tgmedia.app.series.GroupSelection.active.collectAsState().value
     val visible = s.items.filter {
         !com.tgmedia.app.series.QualityStore.isCopy(it.messageId) &&
-            (picking || s.query.isNotEmpty() || it.messageId !in grouped)
+            if (untouchedOnly) {
+                it.messageId !in grouped && it.messageId !in com.tgmedia.app.series.QualityStore.sets
+            } else {
+                picking || s.query.isNotEmpty() || it.messageId !in grouped
+            }
     }
-    val visibleSeries = if (s.query.isEmpty() && !selecting) series else emptyList()
+    val visibleSeries = if (!untouchedOnly && s.query.isEmpty() && !selecting) series else emptyList()
 
     if (visible.isEmpty() && visibleSeries.isEmpty()) {
         if (!s.endReached && s.error == null) {
@@ -214,7 +230,13 @@ private fun ReadyList(
         }
         CenterBox {
             if (s.endReached) {
-                Text(if (s.query.isNotEmpty()) "No results for \"" + s.query + "\"" else "No photos or videos in this channel yet.")
+                Text(
+                    when {
+                        s.query.isNotEmpty() -> "No results for \"" + s.query + "\""
+                        untouchedOnly -> "Nothing left to organize."
+                        else -> "No photos or videos in this channel yet."
+                    }
+                )
             } else if (s.error != null) {
                 Text(s.error, color = MaterialTheme.colorScheme.error)
             } else {
@@ -240,7 +262,7 @@ private fun ReadyList(
         if (s.query.isNotEmpty()) {
             item {
                 Text(
-                    "Found " + s.items.size + " result(s) so far for \"" + s.query + "\"",
+                    "Found " + visible.size + " result(s) so far for \"" + s.query + "\"",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary
                 )
