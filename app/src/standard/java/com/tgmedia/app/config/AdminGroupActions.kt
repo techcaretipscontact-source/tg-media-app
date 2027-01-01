@@ -14,6 +14,10 @@ fun AdminGroupBar() {
 }
 
 @Composable
+fun AdminGroupCardActions(series: SeriesGroup) {
+}
+
+@Composable
 fun AdminQualityButton(main: Long) {
 }
 
