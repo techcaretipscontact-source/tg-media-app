@@ -132,8 +132,8 @@ internal fun AutoOrganizeDialog(onDismiss: () -> Unit) {
                     message = result.problem
                 } else {
                     open = null
-                    set(buildDraft(result.videos))
-                    message = "AI read " + result.read + " captions and fixed " + result.renamed +
+                    set(buildDraft(result.videos, result.names))
+                    message = "AI read " + result.read + " captions and matched " + result.names.size +
                         " names. Check them before saving."
                 }
             }
