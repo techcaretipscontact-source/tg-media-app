@@ -23,10 +23,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +82,7 @@ fun AdminGroupBar() {
     val selected by GroupSelection.selected.collectAsState()
     var dialog by remember { mutableStateOf(false) }
     var qualities by remember { mutableStateOf<Long?>(null) }
+    var linking by remember { mutableStateOf<List<Long>?>(null) }
     if (!isAdmin || !active) return
 
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
@@ -92,10 +95,9 @@ fun AdminGroupBar() {
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.weight(1f)
             )
-            val context = LocalContext.current
             val linked = selected.size == 1 && com.tgmedia.app.series.QualityStore.sets.containsKey(selected[0])
             TextButton(
-                onClick = { if (linked) qualities = selected[0] else QualityAdmin.link(context, selected) },
+                onClick = { if (linked) qualities = selected[0] else linking = selected },
                 enabled = selected.size > 1 || linked
             ) {
                 Text(if (linked) "Qualities" else "Quality")
@@ -108,6 +110,10 @@ fun AdminGroupBar() {
     val editing = qualities
     if (editing != null) {
         QualityDialog(main = editing, onDismiss = { qualities = null })
+    }
+    val picked = linking
+    if (picked != null) {
+        QualityLinkDialog(ids = picked, onDismiss = { linking = null })
     }
     if (dialog) {
         GroupDialog(
@@ -509,45 +515,125 @@ private fun QualityDialog(main: Long, onDismiss: () -> Unit) {
     )
 }
 
-/** Links posts of one video as its qualities. The first selected post is the main video. */
-object QualityAdmin {
-    private fun toast(context: android.content.Context, text: String) {
-        MainScope().launch {
-            android.widget.Toast.makeText(context.applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
-        }
-    }
+private class LinkRow(val id: Long, val caption: String, val detected: Int)
 
-    /** Makes a new set, or adds the other selected videos to the first one's set. */
-    fun link(context: android.content.Context, ids: List<Long>) {
-        val main = ids.first()
-        val store = com.tgmedia.app.series.QualityStore
+/**
+ * Names the qualities of the selected videos before anything is saved. The boxes start empty;
+ * Auto detect fills them, and OK saves.
+ */
+@Composable
+private fun QualityLinkDialog(ids: List<Long>, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val store = com.tgmedia.app.series.QualityStore
+    val first = ids.first()
+    // A set that already exists keeps its main video and names; the others are added to it.
+    val old = remember(ids) { store.sets[first].orEmpty() }
+    val wanted = remember(ids) { ids.filter { id -> old.none { it.messageId == id } } }
+    var rows by remember(ids) { mutableStateOf<List<LinkRow>?>(null) }
+    var labels by remember(ids) { mutableStateOf<Map<Long, String>>(emptyMap()) }
+    var main by remember(ids) { mutableStateOf(first) }
+    var error by remember(ids) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(ids) {
         if (ids.drop(1).any { store.sets.containsKey(it) }) {
-            toast(context, "A later selection already has qualities. Select it first, or unlink it.")
-            return
+            error = "A later selection already has qualities. Select it first, or unlink it."
+            return@LaunchedEffect
         }
-        val old = store.sets[main].orEmpty()
-        val wanted = ids.filter { id -> old.none { it.messageId == id } }
-        if (wanted.isEmpty()) return
         val chatId = com.tgmedia.app.telegram.ChannelRepository.currentChatId()
         com.tgmedia.app.telegram.TelegramAuth.request(TdApi.GetMessages(chatId, wanted.toLongArray())) { r ->
             val found = (r as? TdApi.Messages)?.messages?.mapNotNull { m ->
-                val video = (m?.content as? TdApi.MessageVideo)?.video ?: return@mapNotNull null
-                val side = standardSide(video.width, video.height)
-                com.tgmedia.app.series.QualityVariant(m.id, side.toString() + "p", side)
+                val content = m?.content as? TdApi.MessageVideo ?: return@mapNotNull null
+                val video = content.video ?: return@mapNotNull null
+                val caption = content.caption?.text ?: ""
+                val detected = com.tgmedia.app.series.CaptionParser.parse(caption)?.quality
+                    ?: QualityAdmin.standardSide(video.width, video.height)
+                LinkRow(m.id, caption, detected)
             } ?: emptyList()
             if (found.size != wanted.size) {
-                toast(context, "Select videos only, then try again.")
+                error = "Select videos only, then try again."
             } else {
-                // Two files of the same size get "720p", "720p (2)". The admin can rename them.
-                val used = old.map { it.label }.toMutableSet()
-                val named = found.map { v ->
-                    var label = v.label
-                    var n = 2
-                    while (!used.add(label)) label = v.label + " (" + n++ + ")"
-                    v.copy(label = label)
-                }
-                save(context, main, old + named)
+                rows = found
             }
+        }
+    }
+
+    /** Two videos of the same size get "720p", "720p (2)". */
+    fun detect() {
+        val used = old.map { it.label }.toMutableSet()
+        labels = rows.orEmpty().associate { row ->
+            val base = row.detected.toString() + "p"
+            var label = base
+            var n = 2
+            while (!used.add(label)) label = base + " (" + n++ + ")"
+            row.id to label
+        }
+    }
+
+    val list = rows
+    val ready = list != null && list.isNotEmpty() && list.all { !labels[it.id].isNullOrBlank() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Qualities") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                val problem = error
+                if (problem != null) {
+                    Text(problem, color = MaterialTheme.colorScheme.error)
+                } else if (list == null) {
+                    Text("Loading...")
+                } else {
+                    TextButton(onClick = { detect() }) { Text("Auto detect") }
+                    if (old.isNotEmpty()) {
+                        Text("Already linked: " + old.joinToString { it.label }, style = MaterialTheme.typography.bodySmall)
+                    }
+                    list.forEach { row ->
+                        Text(
+                            row.caption.replace('\n', ' ').take(80).ifBlank { "Video " + row.id },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        OutlinedTextField(
+                            value = labels[row.id] ?: "",
+                            onValueChange = { v -> labels = labels + (row.id to v) },
+                            label = { Text("Quality") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (old.isEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = main == row.id, onClick = { main = row.id })
+                                Text("Main video", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = ready,
+                onClick = {
+                    val added = list.orEmpty().map { row ->
+                        val label = labels[row.id].orEmpty().trim()
+                        // A renamed label such as "HD" keeps the detected size.
+                        val height = label.takeWhile { it.isDigit() }.toIntOrNull() ?: row.detected
+                        com.tgmedia.app.series.QualityVariant(row.id, label, height)
+                    }
+                    val all = old + added.sortedBy { if (it.messageId == main) 0 else 1 }
+                    if (QualityAdmin.save(context, main, all)) onDismiss()
+                }
+            ) { Text("OK") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+/** Links posts of one video as its qualities. */
+object QualityAdmin {
+    internal fun toast(context: android.content.Context, text: String) {
+        MainScope().launch {
+            android.widget.Toast.makeText(context.applicationContext, text, android.widget.Toast.LENGTH_LONG).show()
         }
     }
 
@@ -555,7 +641,7 @@ object QualityAdmin {
      * The usual name of a video size. Either side may reach it, so a wide 1920x800 film is
      * 1080p and portrait videos work too. Sizes within 8% count.
      */
-    private fun standardSide(width: Int, height: Int): Int {
+    internal fun standardSide(width: Int, height: Int): Int {
         val short = minOf(width, height)
         val long = maxOf(width, height)
         val tiers = listOf(2160 to 3840, 1440 to 2560, 1080 to 1920, 720 to 1280, 480 to 854, 360 to 640, 240 to 426, 144 to 256)
