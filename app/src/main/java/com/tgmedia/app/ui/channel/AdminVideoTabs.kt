@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tgmedia.app.config.AdminEditAction
+import com.tgmedia.app.config.AdminGroupCardActions
 import com.tgmedia.app.config.AdminQualityButton
 import com.tgmedia.app.config.ConfigRepository
 import com.tgmedia.app.series.GroupSelection
@@ -165,7 +166,12 @@ internal fun MainGroupTab(query: String, series: List<SeriesGroup>, onOpenSeries
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(shown, key = { it.id }) { g -> SeriesCard(g) { onOpenSeries(g.id) } }
+        items(shown, key = { it.id }) { g ->
+            Column {
+                SeriesCard(g) { onOpenSeries(g.id) }
+                AdminGroupCardActions(g)
+            }
+        }
     }
 }
 
