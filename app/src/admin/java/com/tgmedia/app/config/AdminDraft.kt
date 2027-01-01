@@ -153,11 +153,8 @@ private fun linkChanges(g: DraftGroup): Map<Long, List<QualityVariant>> {
         }
         val wanted = ep.qualities.map { QualityVariant(it.id, it.label, it.height) }
         val old = sets[ep.main]
-        if (wanted.size > 1) {
-            if (old == null || old.toSet() != wanted.toSet()) out[ep.main] = wanted
-        } else if (old != null) {
-            out[ep.main] = emptyList()
-        }
+        // A single video keeps its quality, so it returns to the Quality tab if ungrouped.
+        if (old == null || old.toSet() != wanted.toSet()) out[ep.main] = wanted
     }
     return out
 }
