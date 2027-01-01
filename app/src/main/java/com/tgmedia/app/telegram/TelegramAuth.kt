@@ -15,7 +15,8 @@ import java.io.File
 sealed interface AuthState {
     data object Starting : AuthState
     data object WaitPhone : AuthState
-    data object WaitCode : AuthState
+    /** [canResend]: Telegram offers another way to send the code, after [waitSec] seconds. */
+    data class WaitCode(val sentTo: String, val canResend: Boolean, val waitSec: Int, val seq: Int) : AuthState
     data class WaitPassword(val hint: String) : AuthState
     data object Ready : AuthState
     data object LoggingOut : AuthState
@@ -32,6 +33,8 @@ object TelegramAuth {
 
     private var client: Client? = null
     private var started = false
+    // Makes every new code screen different, so the resend countdown starts again.
+    private var codeSeq = 0
     private lateinit var appContext: Context
 
     @Synchronized
@@ -91,7 +94,19 @@ object TelegramAuth {
             }
             is TdApi.AuthorizationStateWaitCode -> {
                 _error.value = null
-                _state.value = AuthState.WaitCode
+                val info = s.codeInfo
+                _state.value = AuthState.WaitCode(
+                    sentTo = when (info?.type) {
+                        is TdApi.AuthenticationCodeTypeTelegramMessage ->
+                            "Open Telegram on a device where you are logged in. The code is there."
+                        is TdApi.AuthenticationCodeTypeSms -> "Check your SMS for the code."
+                        is TdApi.AuthenticationCodeTypeCall -> "You will get a phone call that tells you the code."
+                        else -> "Enter the code Telegram sent you."
+                    },
+                    canResend = info?.nextType != null,
+                    waitSec = info?.timeout ?: 0,
+                    seq = ++codeSeq
+                )
             }
             is TdApi.AuthorizationStateWaitPassword -> {
                 _error.value = null
@@ -175,6 +190,11 @@ object TelegramAuth {
     fun submitCode(code: String) {
         _error.value = null
         send(TdApi.CheckAuthenticationCode(code))
+    }
+
+    fun resendCode() {
+        _error.value = null
+        send(TdApi.ResendAuthenticationCode())
     }
 
     fun submitPassword(password: String) {
