@@ -481,7 +481,7 @@ fun StreamingPlayerScreen(
     // --- Episode chips + season filter, built straight from `items` and the admin's badges. ---
     val episodeInfos = remember(items, badges) {
         items.mapIndexed { idx, item ->
-            val badge = badges[item.messageId]
+            val badge = badges[item.messageId] ?: item.number
             // Offline there are no badges, so the number saved in the title is used.
             val saved = if (offline) numberFromTitle(item.caption) else null
             val number = (badge?.episode ?: saved?.second ?: (idx + 1)).let { n -> if (n < 10) "0" + n else n.toString() }
