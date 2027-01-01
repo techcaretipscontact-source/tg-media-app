@@ -445,12 +445,26 @@ object DownloadManager {
         p.edit().putLong("seq_last", next).putLong(key, next).apply()
     }
 
+    // Videos added within this time of each other count as one "added together" batch.
+    private const val BATCH_GAP_MS = 1_000L
+    private var lastAddedMs = 0L
+
+    private fun rememberBatch(messageId: Long) {
+        val p = prefs ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        var batch = p.getLong("batch_last", 0L)
+        if (lastAddedMs == 0L || now - lastAddedMs > BATCH_GAP_MS) batch++
+        lastAddedMs = now
+        p.edit().putLong("batch_last", batch).putLong("batch_$messageId", batch).apply()
+    }
+
     /**
-     * The order of the line: an episode that has already started, then the earlier group, then the
-     * lower season and episode number.
+     * The order of the line: what was added first is downloaded first. Videos added together go in
+     * season and episode order. Entries saved before this rule have no batch number, so they stay
+     * ahead of newer ones, in their old group order.
      */
     private fun lineOrder(): Comparator<DownloadEntry> = compareBy(
-        { if (it.downloadedBytes > 0L) 0 else 1 },
+        { prefs?.getLong("batch_" + it.messageId, 0L) ?: 0L },
         { prefs?.getLong(groupKey(it), 0L) ?: 0L },
         { numberFromTitle(it.title)?.first ?: 0 },
         { numberFromTitle(it.title)?.second ?: (it.episodeOrder + 1) },
@@ -761,6 +775,7 @@ object DownloadManager {
             quality = QualityStore.labelOf(messageId)
         )
         rememberGroup(entry)
+        rememberBatch(entry.messageId)
         persist(entry)
         promoteSoon()
         return EnqueueResult.Added
