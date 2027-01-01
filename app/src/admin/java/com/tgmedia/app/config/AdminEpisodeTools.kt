@@ -60,8 +60,11 @@ internal fun AddQualityDialog(onAdd: (List<Long>) -> Unit, onDismiss: () -> Unit
     var picked by remember { mutableStateOf(listOf<Long>()) }
     val ready = state as? ChannelState.Ready
 
-    // So that videos uploaded after the app was opened are listed too.
-    LaunchedEffect(Unit) { ChannelRepository.refresh {} }
+    // So that videos uploaded after the app was opened are listed too. On the Watch page the
+    // channel may not be connected yet.
+    LaunchedEffect(Unit) {
+        if (ready == null) ChannelRepository.connect() else ChannelRepository.refresh {}
+    }
 
     val grouped = series.flatMap { it.episodeIds }.toHashSet()
     val sets = com.tgmedia.app.series.QualityStore.sets
@@ -72,6 +75,7 @@ internal fun AddQualityDialog(onAdd: (List<Long>) -> Unit, onDismiss: () -> Unit
         title = { Text("Add quality (" + picked.size + ")") },
         text = {
             LazyColumn(modifier = Modifier.height(360.dp)) {
+                if (ready == null) item(key = "wait") { Text("Loading...") }
                 items(videos, key = { it.messageId }) { item ->
                     PickRow(
                         text = item.caption.ifBlank { "Video " + item.messageId },
