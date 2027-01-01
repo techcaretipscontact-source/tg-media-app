@@ -1,6 +1,7 @@
 package com.tgmedia.app.config
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
@@ -50,6 +51,9 @@ fun AdminWatchMenu(series: SeriesGroup, currentEpisode: MediaItem, onGroupDelete
         }
         Box(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
             AdminBadgeButton(messageId = currentEpisode.messageId, badge = badges[currentEpisode.messageId])
+        }
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
+            AdminQualityButton(currentEpisode.messageId)
         }
     }
 }
