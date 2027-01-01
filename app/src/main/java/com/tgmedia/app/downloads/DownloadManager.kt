@@ -105,7 +105,7 @@ fun groupKeyFor(e: DownloadEntry, series: List<SeriesGroup>): Pair<String, Strin
     return when {
         live != null -> Pair("g_" + live.id, live.title)
         e.groupId != null -> Pair("g_" + e.groupId, e.groupTitle ?: "Group")
-        else -> Pair("v_" + e.fileId, e.title)
+        else -> Pair("v_" + e.messageId, e.title)
     }
 }
 
@@ -573,7 +573,7 @@ object DownloadManager {
                 )
                 persist(refreshed)
                 if (nextState == DownloadState.Running) {
-                    requestDownload(refreshed.fileId)
+                    requestDownload(refreshed)
                 }
             } else {
                 persist(entry.copy(state = DownloadState.Paused, needsRedownload = true))
@@ -584,8 +584,13 @@ object DownloadManager {
 
     @Synchronized
     private fun onFileUpdate(file: TdApi.File) {
-        val entry = _entries.value.firstOrNull { it.fileId == file.id } ?: return
-        if (!sameFile(entry, file)) return
+        // An old entry may still hold this file number from before a restart, so check that it is
+        // the same real file, and prefer the one that is downloading now.
+        val matches = _entries.value.filter { it.fileId == file.id && sameFile(it, file) }
+        val entry = matches.firstOrNull { it.state == DownloadState.Running }
+            ?: matches.firstOrNull { it.state != DownloadState.Done }
+            ?: matches.firstOrNull()
+            ?: return
         val local = file.local
         val done = local != null && local.isDownloadingCompleted
         // A late progress message must not undo a finished download.
@@ -634,7 +639,7 @@ object DownloadManager {
                     it.messageId == e.messageId && it.state == DownloadState.Running
                 }
                 if (stillRunning && !local.isDownloadingCompleted && !local.isDownloadingActive && networkAllowed()) {
-                    requestDownload(e.fileId)
+                    requestDownload(e)
                 }
             }
         }
@@ -678,22 +683,24 @@ object DownloadManager {
         }
     }
 
-    private fun requestDownload(fileId: Int) {
-        TelegramAuth.request(TdApi.DownloadFile(fileId, 30, 0, 0, false)) { r ->
+    private fun requestDownload(entry: DownloadEntry) {
+        TelegramAuth.request(TdApi.DownloadFile(entry.fileId, 30, 0, 0, false)) { r ->
             if (r is TdApi.File) {
                 TdFileStateRegistry.update(r)
                 onFileUpdate(r)
             } else if (r is TdApi.Error) {
                 // Phase 3: TDLib rejected the request outright (for example, the file is no longer
                 // downloadable) - show why instead of leaving the progress bar frozen.
-                onDownloadFailed(fileId, r.message)
+                onDownloadFailed(entry.messageId, r.message)
             }
         }
     }
 
     @Synchronized
-    private fun onDownloadFailed(fileId: Int, reason: String?) {
-        val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
+    private fun onDownloadFailed(messageId: Long, reason: String?) {
+        val entry = _entries.value.firstOrNull {
+            it.messageId == messageId && it.state == DownloadState.Running
+        } ?: return
         persist(entry.copy(state = DownloadState.Failed, failReason = reason?.ifBlank { null } ?: "Download failed"))
         promoteQueued()
     }
@@ -722,7 +729,7 @@ object DownloadManager {
                 DownloadState.Done -> EnqueueResult.AlreadyDownloaded
                 DownloadState.Running, DownloadState.Queued -> EnqueueResult.AlreadyQueued
                 else -> {
-                    start(existing.fileId.takeIf { it != 0 } ?: fileId)
+                    start(existing.messageId)
                     EnqueueResult.Added
                 }
             }
@@ -759,17 +766,20 @@ object DownloadManager {
         return EnqueueResult.Added
     }
 
-    fun start(fileId: Int) {
-        val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
+    fun start(messageId: Long) {
+        val entry = _entries.value.firstOrNull { it.messageId == messageId } ?: return
         if (entry.state == DownloadState.Running || entry.needsRedownload && entry.chatId == 0L) return
         persist(entry.copy(state = DownloadState.Queued, needsRedownload = false, failReason = null))
         promoteSoon()
     }
 
     @Synchronized
-    fun pause(fileId: Int) {
-        val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
-        TelegramAuth.request(TdApi.CancelDownloadFile(fileId, false)) { }
+    fun pause(messageId: Long) {
+        val entry = _entries.value.firstOrNull { it.messageId == messageId } ?: return
+        // A waiting entry has nothing to stop, and its old file number may belong to another video.
+        if (entry.state == DownloadState.Running) {
+            TelegramAuth.request(TdApi.CancelDownloadFile(entry.fileId, false)) { }
+        }
         persist(entry.copy(state = DownloadState.Paused))
         // Phase 3: pausing a running download frees a slot for a queued one.
         promoteQueued()
@@ -779,12 +789,12 @@ object DownloadManager {
      * Phase 3: stops the download, deletes any partial file, and removes the item from the list
      * entirely (the user now confirms this in the UI before it is called).
      */
-    fun cancel(fileId: Int) = remove(fileId)
+    fun cancel(messageId: Long) = remove(messageId)
 
     /** Removes a video from the downloads and deletes its file (the UI confirms this first). */
     @Synchronized
-    fun remove(fileId: Int) {
-        val entry = _entries.value.firstOrNull { it.fileId == fileId } ?: return
+    fun remove(messageId: Long) {
+        val entry = _entries.value.firstOrNull { it.messageId == messageId } ?: return
         discard(entry)
         _entries.value = _entries.value.filter { it.messageId != entry.messageId }
         syncForegroundService()
@@ -862,7 +872,7 @@ object DownloadManager {
     fun resumeAll() {
         for (e in _entries.value) {
             if ((e.state == DownloadState.Paused || e.state == DownloadState.Failed) && !e.needsRedownload) {
-                start(e.fileId)
+                start(e.messageId)
             }
         }
     }
