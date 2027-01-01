@@ -1,0 +1,197 @@
+name: Add app icons
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write icon files
+        run: |
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_launcher_background.xml <<'XML_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android"
+              android:shape="rectangle">
+              <solid android:color="#1E6FE0" />
+          </shape>
+          XML_EOF
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'XML_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M54,54m-23,0a23,23 0,1 1,46 0a23,23 0,1 1,-46 0z" />
+              <path
+                  android:fillColor="#1E6FE0"
+                  android:pathData="M47.5,42.5L66,54L47.5,65.5z" />
+          </vector>
+          XML_EOF
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'XML_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp"
+              android:height="48dp"
+              android:viewportWidth="72"
+              android:viewportHeight="72">
+              <group
+                  android:translateX="-18"
+                  android:translateY="-18">
+                  <path
+                      android:fillColor="#1E6FE0"
+                      android:pathData="M34,18H74C82.8,18 90,25.2 90,34V74C90,82.8 82.8,90 74,90H34C25.2,90 18,82.8 18,74V34C18,25.2 25.2,18 34,18z" />
+                  <path
+                      android:fillColor="#FFFFFF"
+                      android:pathData="M54,54m-23,0a23,23 0,1 1,46 0a23,23 0,1 1,-46 0z" />
+                  <path
+                      android:fillColor="#1E6FE0"
+                      android:pathData="M47.5,42.5L66,54L47.5,65.5z" />
+              </group>
+          </vector>
+          XML_EOF
+          mkdir -p app/src/admin/res/drawable
+          cat > app/src/admin/res/drawable/ic_launcher_background.xml <<'XML_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android"
+              android:shape="rectangle">
+              <solid android:color="#151B2B" />
+          </shape>
+          XML_EOF
+          mkdir -p app/src/admin/res/drawable
+          cat > app/src/admin/res/drawable/ic_launcher_foreground.xml <<'XML_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M54,54m-23,0a23,23 0,1 1,46 0a23,23 0,1 1,-46 0z" />
+              <path
+                  android:fillColor="#151B2B"
+                  android:pathData="M47.5,42.5L66,54L47.5,65.5z" />
+              <path
+                  android:fillColor="#FF9F1C"
+                  android:strokeColor="#151B2B"
+                  android:strokeWidth="1.8"
+                  android:pathData="M72,61L81,64.5V71C81,76 77.5,79.5 72,82C66.5,79.5 63,76 63,71V64.5z" />
+              <path
+                  android:fillColor="#00000000"
+                  android:strokeColor="#151B2B"
+                  android:strokeWidth="2.2"
+                  android:pathData="M68,71.5L71,74.5L76.5,68.5" />
+          </vector>
+          XML_EOF
+          mkdir -p app/src/admin/res/drawable
+          cat > app/src/admin/res/drawable/ic_launcher.xml <<'XML_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp"
+              android:height="48dp"
+              android:viewportWidth="72"
+              android:viewportHeight="72">
+              <group
+                  android:translateX="-18"
+                  android:translateY="-18">
+                  <path
+                      android:fillColor="#151B2B"
+                      android:pathData="M34,18H74C82.8,18 90,25.2 90,34V74C90,82.8 82.8,90 74,90H34C25.2,90 18,82.8 18,74V34C18,25.2 25.2,18 34,18z" />
+                  <path
+                      android:fillColor="#FFFFFF"
+                      android:pathData="M54,54m-23,0a23,23 0,1 1,46 0a23,23 0,1 1,-46 0z" />
+                  <path
+                      android:fillColor="#151B2B"
+                      android:pathData="M47.5,42.5L66,54L47.5,65.5z" />
+                  <path
+                      android:fillColor="#FF9F1C"
+                      android:strokeColor="#151B2B"
+                      android:strokeWidth="1.8"
+                      android:pathData="M72,61L81,64.5V71C81,76 77.5,79.5 72,82C66.5,79.5 63,76 63,71V64.5z" />
+                  <path
+                      android:fillColor="#00000000"
+                      android:strokeColor="#151B2B"
+                      android:strokeWidth="2.2"
+                      android:pathData="M68,71.5L71,74.5L76.5,68.5" />
+              </group>
+          </vector>
+          XML_EOF
+          mkdir -p app/src/main/res/drawable-anydpi-v26
+          cat > app/src/main/res/drawable-anydpi-v26/ic_launcher.xml <<'XML_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          XML_EOF
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'XML_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <!-- Phase 4: keep downloads alive in the background, with a notification, Wi-Fi only aware -->
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <!-- Lets the standard (user) app open the Android installer for an update APK it downloaded. -->
+              <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+          
+              <application
+                  android:allowBackup="false"
+                  android:icon="@drawable/ic_launcher"
+                  android:roundIcon="@drawable/ic_launcher"
+                  android:label="@string/app_name"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.TGMedia">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+          
+                  <!-- Phase 4 -->
+                  <service
+                      android:name=".downloads.DownloadForegroundService"
+                      android:exported="false"
+                      android:foregroundServiceType="dataSync" />
+          
+                  <!-- Lets the installer screen read the downloaded update APK from app storage. -->
+                  <provider
+                      android:name="androidx.core.content.FileProvider"
+                      android:authorities="${applicationId}.fileprovider"
+                      android:exported="false"
+                      android:grantUriPermissions="true">
+                      <meta-data
+                          android:name="android.support.FILE_PROVIDER_PATHS"
+                          android:resource="@xml/file_paths" />
+                  </provider>
+              </application>
+          </manifest>
+          XML_EOF
+
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/src
+          git diff --cached --quiet || git commit -m "Add launcher icons for standard and admin apps"
+          git push
