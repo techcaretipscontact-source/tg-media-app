@@ -397,8 +397,11 @@ fun StreamingPlayerScreen(
             // Saving from an empty player would erase the resume position.
             if (!waiting) PlaybackPositionStore.save(current.messageId, fileId, exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
             exoPlayer.release()
-            // Stop fetching a streamed file nobody is watching. A saved download keeps going.
-            if (!waiting && localFile == null && DownloadManager.entries.value.none { it.fileId == fileId }) {
+            // Stop fetching a streamed file nobody is watching. Only a download that is running now
+            // keeps going: a waiting or paused one must not download on the side.
+            if (!waiting && localFile == null && DownloadManager.entries.value.none {
+                    it.fileId == fileId && it.state == com.tgmedia.app.downloads.DownloadState.Running
+                }) {
                 DownloadController.cancel(fileId)
             }
         }
