@@ -51,9 +51,88 @@ private fun sideOf(width: Int, height: Int): Int {
     return tiers.firstOrNull { (s, l) -> short >= s * 0.92 || long >= l * 0.92 }?.first ?: short
 }
 
-/** The same show written a little differently must give the same key. */
-private fun nameKey(name: String): String =
-    name.lowercase().replace('\u2019', '\'').replace(Regex("\\s+"), " ").trim()
+private val SMALL_WORDS = setOf("a", "an", "the", "i", "my")
+
+/** The words that tell shows apart: no capitals, marks or small words. */
+private fun wordsOf(name: String): List<String> =
+    CaptionParser.tidy(name).lowercase()
+        .replace("&", " and ").replace(Regex("['\u2019]"), "")
+        .split(Regex("[^\\p{L}\\p{M}\\p{N}]+"))
+        .filter { it.isNotEmpty() && it !in SMALL_WORDS }
+
+private fun distance(a: String, b: String): Int {
+    var row = IntArray(b.length + 1) { it }
+    for (i in 1..a.length) {
+        val next = IntArray(b.length + 1)
+        next[0] = i
+        for (j in 1..b.length) {
+            next[j] = minOf(next[j - 1] + 1, row[j] + 1, row[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+        }
+        row = next
+    }
+    return row[b.length]
+}
+
+/**
+ * The same show, allowing one longer word to be spelled a little wrong. Different numbers
+ * (sequels) never match.
+ */
+private fun sameShow(x: String, y: String): Boolean {
+    val a = wordsOf(x)
+    val b = wordsOf(y)
+    if (a.isEmpty() || b.isEmpty()) return x.trim().equals(y.trim(), ignoreCase = true)
+    if (a.joinToString("") == b.joinToString("")) return true
+    if (a.size != b.size || a.size < 2) return false
+    val different = a.indices.filter { a[it] != b[it] }
+    if (different.size != 1) return false
+    val p = a[different[0]]
+    val q = b[different[0]]
+    if (p.any { it.isDigit() } || q.any { it.isDigit() }) return false
+    val shortest = minOf(p.length, q.length)
+    // "year" and "years", or "takagi" and "tagaki".
+    return (shortest >= 4 && (p == q + "s" || q == p + "s")) || (shortest >= 5 && distance(p, q) <= 2)
+}
+
+/** The same episode found in two joined groups becomes one episode with both qualities. */
+private fun joinEpisodes(start: Draft, sid: String): Draft {
+    var draft = start
+    val numbered = draft.group(sid)!!.episodes.filter { it.episode != null }.groupBy { it.season to it.episode }
+    for (same in numbered.values.filter { it.size > 1 }) {
+        // The one that already has the most qualities takes in the others.
+        val keep = same.maxByOrNull { it.qualities.size }!!
+        for (other in same.filter { it.main != keep.main }) {
+            val kept = draft.group(sid)!!.episodes.first { it.main == keep.main }
+            // Every video of it is already a quality of the kept episode.
+            if (other.qualities.all { q -> kept.qualities.any { it.id == q.id } }) {
+                draft = draft.removeEpisode(sid, other.main)
+                continue
+            }
+            val have = kept.qualities.map { it.height }
+            if (other.qualities.any { it.height in have }) continue
+            for (q in other.qualities) draft = draft.moveQuality(sid, other.main, q.id, sid, keep.main)
+        }
+    }
+    return draft
+}
+
+/** Groups of one show that were saved or made under two spellings are shown as one. */
+private fun joinGroups(start: Draft, same: (String, String) -> Boolean): Draft {
+    var draft = start
+    // The group with a cover stays, then one not named in all capitals, then the biggest.
+    val order = start.groups.sortedWith(
+        compareBy<DraftGroup>({ it.coverFileId == 0 }, { g -> g.name.none { it.isLowerCase() } }, { -it.episodes.size })
+    )
+    for (target in order) {
+        if (draft.group(target.sid) == null) continue
+        val others = draft.groups.filter { it.sid != target.sid && it.kind == target.kind && same(it.name, target.name) }
+        for (other in others) draft = draft.merge(other.sid, target.sid)
+        if (others.isNotEmpty()) draft = joinEpisodes(draft, target.sid)
+        val g = draft.group(target.sid)!!
+        val clean = CaptionParser.tidy(g.name)
+        if (clean.isNotEmpty() && clean != g.name) draft = draft.change(g.sid) { it.copy(name = clean) }
+    }
+    return draft
+}
 
 private data class EpisodeKey(
     val name: String, val fanDub: Boolean, val movie: Boolean, val season: Int?, val episode: Int?
@@ -77,7 +156,10 @@ private fun qualityOf(v: Video): DraftQuality {
  * Saved groups plus what the captions add to them. A video that is already in a group stays
  * there, and a video without a show name is never added.
  */
-internal fun buildDraft(videos: List<Video>): Draft {
+internal fun buildDraft(videos: List<Video>, aliases: Map<String, String> = emptyMap()): Draft {
+    // [aliases] are names the AI found to be the same show.
+    fun target(name: String): String = aliases[name] ?: name
+    fun same(a: String, b: String): Boolean = sameShow(target(a), target(b))
     val byId = videos.associateBy { it.id }
     val sets = QualityStore.sets
     val badges = SeriesRepository.badges.value
@@ -96,6 +178,19 @@ internal fun buildDraft(videos: List<Video>): Draft {
         )
     }.toMutableList()
 
+    // One spelling for each show: a saved group's, else the most used one not in all capitals.
+    val spelling = HashMap<String, String>()
+    val used = videos.mapNotNull { v -> v.parsed?.show?.takeIf { it.isNotEmpty() } }.groupingBy { it }.eachCount()
+    val chosen = ArrayList<String>(groups.map { it.name.removeSuffix(MOVIE_SUFFIX) })
+    val best = used.keys.sortedWith(
+        compareBy<String>({ name -> name.none { it.isLowerCase() } }, { -used.getValue(it) })
+    )
+    for (name in best) {
+        val found = chosen.firstOrNull { same(it, name) }
+        if (found == null) chosen.add(name)
+        spelling[name] = found ?: name
+    }
+
     val byEpisode = LinkedHashMap<EpisodeKey, ArrayList<Video>>()
     var nameless = 0
     var duplicates = 0
@@ -107,7 +202,7 @@ internal fun buildDraft(videos: List<Video>): Draft {
             if (groups.none { g -> g.episodes.any { it.main == main } }) nameless++
             continue
         }
-        val key = EpisodeKey(nameKey(p.show), p.isFanDub, p.isMovie, p.season, p.episode)
+        val key = EpisodeKey(spelling.getValue(p.show), p.isFanDub, p.isMovie, p.season, p.episode)
         byEpisode.getOrPut(key) { ArrayList() }.add(v)
     }
 
@@ -132,10 +227,10 @@ internal fun buildDraft(videos: List<Video>): Draft {
         val p = posts.first().parsed!!
         val suffix = if (key.movie && key.fanDub) MOVIE_SUFFIX else ""
         var index = groups.indexOfFirst { g -> g.episodes.any { it.main == main } }
-        if (index < 0) index = groups.indexOfFirst { nameKey(it.name) == nameKey(p.show + suffix) && it.kind == key.kind }
+        if (index < 0) index = groups.indexOfFirst { same(it.name, key.name + suffix) && it.kind == key.kind }
         if (index < 0) {
             val sid = java.lang.Long.toString(stamp++, 36)
-            groups.add(DraftGroup(sid, p.show + suffix, key.kind, emptyList(), isNew = true, dirty = true))
+            groups.add(DraftGroup(sid, key.name + suffix, key.kind, emptyList(), isNew = true, dirty = true))
             index = groups.lastIndex
         }
         val group = groups[index]
@@ -168,5 +263,5 @@ internal fun buildDraft(videos: List<Video>): Draft {
             report.append("\n  - ").append(it.caption.replace('\n', ' ').take(60).ifBlank { "(no caption)" })
         }
     }
-    return Draft(groups, report.toString())
+    return joinGroups(Draft(groups, report.toString()), ::same)
 }
