@@ -515,7 +515,18 @@ private fun QualityDialog(main: Long, onDismiss: () -> Unit) {
     )
 }
 
-private class LinkRow(val id: Long, val caption: String, val detected: Int)
+private class LinkRow(val id: Long, val caption: String, val detected: Int, val size: String)
+
+/** "345 MB · 1280×720". A 1 GB or larger file is shown in GB. */
+private fun sizeText(bytes: Long, width: Int, height: Int): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    val file = when {
+        bytes <= 0L -> "unknown"
+        mb >= 1024 -> String.format(java.util.Locale.US, "%.2f GB", mb / 1024)
+        else -> String.format(java.util.Locale.US, "%.0f MB", mb)
+    }
+    return file + " · " + width + "×" + height
+}
 
 /**
  * Names the qualities of the selected videos before anything is saved. The boxes start empty;
@@ -533,6 +544,7 @@ private fun QualityLinkDialog(ids: List<Long>, onDismiss: () -> Unit) {
     var labels by remember(ids) { mutableStateOf<Map<Long, String>>(emptyMap()) }
     var main by remember(ids) { mutableStateOf(first) }
     var error by remember(ids) { mutableStateOf<String?>(null) }
+    var showSizes by remember(ids) { mutableStateOf(false) }
 
     LaunchedEffect(ids) {
         if (ids.drop(1).any { store.sets.containsKey(it) }) {
@@ -547,7 +559,8 @@ private fun QualityLinkDialog(ids: List<Long>, onDismiss: () -> Unit) {
                 val caption = content.caption?.text ?: ""
                 val detected = com.tgmedia.app.series.CaptionParser.parse(caption)?.quality
                     ?: QualityAdmin.standardSide(video.width, video.height)
-                LinkRow(m.id, caption, detected)
+                val bytes = video.video?.let { maxOf(it.size, it.expectedSize) } ?: 0L
+                LinkRow(m.id, caption, detected, sizeText(bytes, video.width, video.height))
             } ?: emptyList()
             if (found.size != wanted.size) {
                 error = "Select videos only, then try again."
@@ -559,6 +572,7 @@ private fun QualityLinkDialog(ids: List<Long>, onDismiss: () -> Unit) {
 
     /** Two videos of the same size get "720p", "720p (2)". */
     fun detect() {
+        showSizes = true
         val used = old.map { it.label }.toMutableSet()
         labels = rows.orEmpty().associate { row ->
             val base = row.detected.toString() + "p"
@@ -592,6 +606,9 @@ private fun QualityLinkDialog(ids: List<Long>, onDismiss: () -> Unit) {
                             row.caption.replace('\n', ' ').take(80).ifBlank { "Video " + row.id },
                             style = MaterialTheme.typography.bodySmall
                         )
+                        if (showSizes) {
+                            Text("Size: " + row.size, style = MaterialTheme.typography.bodySmall)
+                        }
                         OutlinedTextField(
                             value = labels[row.id] ?: "",
                             onValueChange = { v -> labels = labels + (row.id to v) },
