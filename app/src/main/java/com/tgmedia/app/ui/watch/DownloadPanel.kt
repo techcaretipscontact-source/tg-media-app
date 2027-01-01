@@ -117,7 +117,7 @@ fun DownloadingPanel(onOpenDownloads: () -> Unit, modifier: Modifier = Modifier)
                     }
                     TextButton(onClick = {
                         for (e in pending) {
-                            DownloadManager.cancel(e.fileId)
+                            DownloadManager.cancel(e.messageId)
                         }
                     }) {
                         Text("Cancel All Downloads")
