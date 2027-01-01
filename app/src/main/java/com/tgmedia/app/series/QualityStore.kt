@@ -81,7 +81,8 @@ object QualityStore {
     }
 
     private fun apply(map: Map<Long, List<QualityVariant>>) {
-        val clean = map.filterValues { it.size > 1 }
+        // One video is also a set: the admin has given it a quality.
+        val clean = map.filterValues { it.isNotEmpty() }
         sets = clean
         mains = clean.flatMap { (main, list) -> list.map { it.messageId to main } }
             .filter { it.first != it.second }
