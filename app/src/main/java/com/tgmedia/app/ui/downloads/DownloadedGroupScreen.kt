@@ -73,7 +73,7 @@ fun DownloadedGroupScreen(
     val rows = groupEntries(groupKey, entries, series)
     val title = rows.firstOrNull()?.let { groupKeyFor(it, series).second } ?: "Downloads"
     // Phase 3: Delete on a saved episode now asks first; this holds which one, if any.
-    var confirmDeleteFor by remember { mutableStateOf<Int?>(null) }
+    var confirmDeleteFor by remember { mutableStateOf<Long?>(null) }
 
     // Multiple select: the picked episodes, by their row id.
     var selecting by remember { mutableStateOf(false) }
@@ -127,7 +127,7 @@ fun DownloadedGroupScreen(
                     name = nameOf(entry),
                     selecting = selecting,
                     selected = entry.messageId in chosen,
-                    onDelete = { confirmDeleteFor = entry.fileId }
+                    onDelete = { confirmDeleteFor = entry.messageId }
                 ) {
                     if (selecting) {
                         picked = if (entry.messageId in picked) picked - entry.messageId else picked + entry.messageId
