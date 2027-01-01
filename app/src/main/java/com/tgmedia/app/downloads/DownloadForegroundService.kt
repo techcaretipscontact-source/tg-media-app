@@ -44,7 +44,14 @@ class DownloadForegroundService : Service() {
         // A foreground service must call startForeground within moments of being started - this
         // puts a notification up immediately with whatever is already known, then the collector
         // below keeps it current as progress comes in.
-        startForegroundCompat(buildNotification(DownloadManager.entries.value))
+        // Android 15+ can refuse this once the daily background time is used up. Pause instead of
+        // crashing; the time starts again when the person opens the app.
+        val started = runCatching { startForegroundCompat(buildNotification(DownloadManager.entries.value)) }
+        if (started.isFailure) {
+            DownloadManager.pauseAll()
+            stopSelf()
+            return
+        }
         scope.launch {
             DownloadManager.entries
                 .map { list -> list.filter { it.state == DownloadState.Running || it.state == DownloadState.Queued } }
@@ -63,6 +70,15 @@ class DownloadForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
+
+    /**
+     * Android 15+: a dataSync service gets about 6 hours a day in the background. When that runs
+     * out the service must stop within seconds, or the system crashes the app.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        DownloadManager.pauseAll()
+        stopSelf()
+    }
 
     override fun onDestroy() {
         job.cancel()
