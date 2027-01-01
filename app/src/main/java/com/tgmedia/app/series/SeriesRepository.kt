@@ -60,6 +60,17 @@ object GroupSelection {
     private val _selected = MutableStateFlow<List<Long>>(emptyList())
     val selected: StateFlow<List<Long>> = _selected.asStateFlow()
 
+    /** The open tab of the admin's video page: 0 all videos, 1 quality sets, 2 main groups. */
+    private val _tab = MutableStateFlow(0)
+    val tab: StateFlow<Int> = _tab.asStateFlow()
+
+    /** A selection belongs to one tab, so changing the tab drops it. */
+    fun showTab(index: Int) {
+        if (index == _tab.value) return
+        cancel()
+        _tab.value = index
+    }
+
     fun start() {
         _selected.value = emptyList()
         _active.value = true
