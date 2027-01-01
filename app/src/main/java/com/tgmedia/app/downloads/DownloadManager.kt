@@ -749,7 +749,12 @@ object DownloadManager {
             }
         }
         val neededBytes = maxOf(sizeBytes, known.sizeBytes)
-        if (neededBytes > 0L && freeBytes() + (replaced?.downloadedBytes ?: 0L) < neededBytes + SPACE_MARGIN_BYTES) {
+        // Room that the running and waiting downloads will still take is not free for this one.
+        val reserved = _entries.value.filter { it.isActive() }
+            .sumOf { (it.sizeBytes - it.downloadedBytes).coerceAtLeast(0L) }
+        if (neededBytes > 0L &&
+            freeBytes() + (replaced?.downloadedBytes ?: 0L) - reserved < neededBytes + SPACE_MARGIN_BYTES
+        ) {
             return EnqueueResult.NotEnoughSpace
         }
         // Removed only now that the new download is sure to be added.
@@ -941,7 +946,13 @@ object DownloadManager {
                         }
                     }
                 } else {
-                    persist(withChat.copy(needsRedownload = true))
+                    synchronized(this@DownloadManager) {
+                        // It may have been removed while Telegram was answering: do not bring it back.
+                        val latest = _entries.value.firstOrNull { it.messageId == withChat.messageId }
+                        if (latest != null && latest.state != DownloadState.Done) {
+                            persist(latest.copy(needsRedownload = true))
+                        }
+                    }
                 }
             }
         }
