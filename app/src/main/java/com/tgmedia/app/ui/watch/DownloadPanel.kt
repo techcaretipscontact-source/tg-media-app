@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,12 +116,27 @@ fun DownloadingPanel(onOpenDownloads: () -> Unit, modifier: Modifier = Modifier)
                     TextButton(onClick = onOpenDownloads) {
                         Text("View Download")
                     }
-                    TextButton(onClick = {
-                        for (e in pending) {
-                            DownloadManager.cancel(e.messageId)
-                        }
-                    }) {
+                    var confirmCancel by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+                    TextButton(onClick = { confirmCancel = true }) {
                         Text("Cancel All Downloads")
+                    }
+                    if (confirmCancel) {
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { confirmCancel = false },
+                            title = { Text("Cancel all downloads?") },
+                            text = { Text("Every unfinished download in this batch will be stopped and removed. Downloaded videos stay.") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    confirmCancel = false
+                                    for (e in pending) {
+                                        DownloadManager.cancel(e.messageId)
+                                    }
+                                }) { Text("Confirm") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmCancel = false }) { Text("Keep") }
+                            }
+                        )
                     }
                 }
             }
