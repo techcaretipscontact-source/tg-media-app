@@ -36,12 +36,48 @@ import com.tgmedia.app.telegram.TelegramAuth
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import org.drinkless.tdlib.TdApi
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Adds episodes at the end of a saved group. */
+/** Adds episodes at the end of a saved group, and saves the numbers written in their captions. */
 internal fun addToGroup(context: Context, sid: String, ids: List<Long>) {
+    ChannelRepository.fetchByIds(ids) { items ->
+        MainScope().launch {
+            saveCaptionNumbers(context, items)
+            saveGroupWith(context, sid, ids)
+        }
+    }
+}
+
+/** A number the admin already saved is kept. A failure here does not stop the adding. */
+private suspend fun saveCaptionNumbers(context: Context, items: List<MediaItem>) {
+    val found = items.mapNotNull { item ->
+        val number = item.number
+        if (number == null || SeriesRepository.badges.value[item.messageId] != null) null
+        else item.messageId to number
+    }
+    for (chunk in found.chunked(100)) {
+        val list = JSONArray()
+        chunk.forEach { (id, b) ->
+            list.put(JSONArray().put(id).put(b.season ?: 0).put(b.episode ?: 0).put(b.absolute ?: 0))
+        }
+        val text = JSONObject().put("type", "badges").put("list", list).toString()
+        val problem = suspendCoroutine<String?> { next ->
+            SeriesAdmin.sendText(text) { ok, err -> next.resume(if (ok) null else err ?: "Failed to save.") }
+        }
+        if (problem != null) {
+            QualityAdmin.toast(context, "Episode numbers were not saved: " + problem)
+            return
+        }
+        chunk.forEach { (id, b) -> SeriesRepository.setBadgeLocal(id, b) }
+        delay(1200)
+    }
+}
+
+private fun saveGroupWith(context: Context, sid: String, ids: List<Long>) {
     // Read again here, so a change made meanwhile is not lost.
     val group = SeriesRepository.series.value.firstOrNull { it.id == sid }
     if (group == null) {
