@@ -101,7 +101,24 @@ fun ChannelScreen(
             IconButton(onClick = onOpenSettings) {
                 Icon(Icons.Filled.Settings, contentDescription = "Settings")
             }
-            TextButton(onClick = { TelegramAuth.logout() }) { Text("Logout") }
+            var confirmLogout by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+            TextButton(onClick = { confirmLogout = true }) { Text("Logout") }
+            if (confirmLogout) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { confirmLogout = false },
+                    title = { Text("Log out?") },
+                    text = { Text("Downloaded videos will be removed from this phone.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmLogout = false
+                            TelegramAuth.logout()
+                        }) { Text("Logout") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmLogout = false }) { Text("Cancel") }
+                    }
+                )
+            }
         }
 
         if (state is ChannelState.Ready) {
