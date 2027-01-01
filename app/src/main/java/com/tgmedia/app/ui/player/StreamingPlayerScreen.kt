@@ -1243,7 +1243,8 @@ private fun SeekBar(
                         currentOnSeekChange(lastFrac)
                     },
                     onDragEnd = { currentOnSeekFinished(lastFrac) },
-                    onDragCancel = { },
+                    // A drag cut off by the system must also end, or the bar stays stuck.
+                    onDragCancel = { currentOnSeekFinished(lastFrac) },
                     onHorizontalDrag = { change, _ ->
                         lastFrac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
                         currentOnSeekChange(lastFrac)
