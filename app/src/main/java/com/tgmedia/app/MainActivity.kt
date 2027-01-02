@@ -1,5 +1,6 @@
 package com.tgmedia.app
 
+import com.tgmedia.app.ui.components.LocalBarSpace
 import androidx.compose.runtime.CompositionLocalProvider
 import com.tgmedia.app.ui.components.LocalLiquidBackdrop
 import androidx.compose.animation.slideOutHorizontally
@@ -378,10 +379,13 @@ class MainActivity : ComponentActivity() {
                                 transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(160)) },
                                 label = "screen"
                             ) { s ->
+                                // These scroll under the tab bar, so its glass has something to bend.
+                                val underBar = s is Screen.Downloads || s is Screen.Me || s is Screen.Appearance
+                                val endSpace = s.bottomSpace() + miniSpace +
+                                    (if (mini && !floating && s.barHidden()) 8.dp else 0.dp)
                                 val bottom = Modifier.padding(
                                     top = if (s is Screen.Home) 0.dp else topInset,
-                                    bottom = s.bottomSpace() + miniSpace +
-                                        (if (mini && !floating && s.barHidden()) 8.dp else 0.dp)
+                                    bottom = if (underBar) 0.dp else endSpace
                                 )
                                 val page: @Composable () -> Unit = {
                                 when (s) {
@@ -458,10 +462,12 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                                 }
-                                if (s is Screen.Home || s is Screen.Downloads || s is Screen.Me) {
-                                    tabStates.SaveableStateProvider(s.tab().name) { page() }
-                                } else {
-                                    page()
+                                CompositionLocalProvider(LocalBarSpace provides if (underBar) endSpace else 0.dp) {
+                                    if (s is Screen.Home || s is Screen.Downloads || s is Screen.Me) {
+                                        tabStates.SaveableStateProvider(s.tab().name) { page() }
+                                    } else {
+                                        page()
+                                    }
                                 }
                             }
 
