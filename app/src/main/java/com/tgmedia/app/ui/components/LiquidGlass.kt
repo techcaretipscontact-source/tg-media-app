@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.components
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
@@ -33,6 +34,9 @@ import com.tgmedia.app.ui.theme.ThemeMode
 import com.tgmedia.app.ui.theme.AppLook
 import androidx.compose.ui.graphics.Brush
 import kotlin.math.roundToInt
+
+/** The page recording, for glass that sits above it but is composed far from MainActivity. */
+val LocalLiquidBackdrop = staticCompositionLocalOf<LiquidBackdrop?> { null }
 
 /** A recording of the page, which glass surfaces drawn on top of it can bend and blur. */
 @Stable
