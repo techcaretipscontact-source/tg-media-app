@@ -113,6 +113,19 @@ fun AdminGroupBar() {
     var dialog by remember { mutableStateOf(false) }
     var linking by remember { mutableStateOf<List<Long>?>(null) }
     var joining by remember { mutableStateOf<List<Long>?>(null) }
+    val arrange = ArrangeRequest.pending
+    if (isAdmin && arrange != null) {
+        val group = SeriesRepository.series.collectAsState().value.firstOrNull { it.id == arrange.first }
+        if (group != null) {
+            ArrangeDialog(
+                sid = group.id,
+                current = remember(arrange) { group.episodeIds },
+                added = arrange.second,
+                onSaved = { ArrangeRequest.pending = null },
+                onDismiss = { ArrangeRequest.pending = null }
+            )
+        }
+    }
     if (!isAdmin || !active) return
 
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
@@ -216,6 +229,7 @@ private fun GroupDialog(
     var confirmDelete by remember { mutableStateOf(false) }
     var eps by remember { mutableStateOf(episodeIds) }
     var adding by remember { mutableStateOf(false) }
+    var arranging by remember { mutableStateOf<List<Long>?>(null) }
     var labelling by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -282,10 +296,23 @@ private fun GroupDialog(
         AddEpisodesDialog(
             current = eps,
             onAdd = { new ->
-                eps = eps + new
+                arranging = new
                 adding = false
             },
             onDismiss = { adding = false }
+        )
+    }
+    val arrangeNew = arranging
+    if (arrangeNew != null && sid != null) {
+        ArrangeDialog(
+            sid = sid,
+            current = eps,
+            added = arrangeNew,
+            onSaved = {
+                eps = it
+                arranging = null
+            },
+            onDismiss = { arranging = null }
         )
     }
     if (labelling) {
