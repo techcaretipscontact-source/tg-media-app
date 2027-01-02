@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.components
 
+import com.tgmedia.app.ui.theme.Texture
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -129,6 +130,28 @@ private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float) {
         ),
         cornerRadius = cr
     )
+
+    // Each texture gets its own mark, so the choice shows on cards too.
+    when (look.settings.texture) {
+        // Clear glass: a bright diagonal glint.
+        Texture.Realistic -> drawRoundRect(
+            brush = Brush.linearGradient(
+                0f to clear,
+                0.35f to Color.White.copy(alpha = if (look.isLight) 0.35f else 0.10f),
+                0.55f to clear,
+                start = Offset.Zero,
+                end = Offset(size.width, size.height)
+            ),
+            cornerRadius = cr
+        )
+        Texture.Natural -> Unit
+        // Frosted: an even milky veil.
+        Texture.Soft -> drawRoundRect(
+            color = (if (look.isLight) Color(0xFFDDE1EA) else Color.White)
+                .copy(alpha = if (look.isLight) 0.45f else 0.07f),
+            cornerRadius = cr
+        )
+    }
 
     // thin edge
     insetStroke(SolidColor(edgeBase.copy(alpha = look.glassEdge)), 1.dp.toPx(), radiusPx)
