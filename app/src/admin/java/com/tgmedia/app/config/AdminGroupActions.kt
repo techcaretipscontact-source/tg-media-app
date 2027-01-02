@@ -113,6 +113,7 @@ fun AdminGroupBar() {
     var dialog by remember { mutableStateOf(false) }
     var linking by remember { mutableStateOf<List<Long>?>(null) }
     var joining by remember { mutableStateOf<List<Long>?>(null) }
+    var sorting by remember { mutableStateOf<List<Long>?>(null) }
     val arrange = ArrangeRequest.pending
     if (isAdmin && arrange != null) {
         val group = SeriesRepository.series.collectAsState().value.firstOrNull { it.id == arrange.first }
@@ -134,7 +135,7 @@ fun AdminGroupBar() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                selected.size.toString() + " selected. Tap in episode order.",
+                selected.size.toString() + " selected",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.weight(1f)
             )
@@ -147,6 +148,9 @@ fun AdminGroupBar() {
                     Text("Main group")
                 }
             } else {
+                TextButton(onClick = { sorting = selected }, enabled = selected.isNotEmpty()) {
+                    Text("Auto")
+                }
                 Button(onClick = { linking = selected }, enabled = selected.isNotEmpty()) {
                     Text("Quality")
                 }
@@ -156,6 +160,10 @@ fun AdminGroupBar() {
     val picked = linking
     if (picked != null) {
         QualityLinkDialog(ids = picked, onDismiss = { linking = null })
+    }
+    val sort = sorting
+    if (sort != null) {
+        AutoQualityDialog(ids = sort, onDismiss = { sorting = null })
     }
     val adding = joining
     if (adding != null) {
