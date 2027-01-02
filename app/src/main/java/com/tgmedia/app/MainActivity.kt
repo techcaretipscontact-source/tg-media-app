@@ -398,7 +398,7 @@ class MainActivity : ComponentActivity() {
                                     is Screen.Search -> SearchScreen(
                                         onBack = { screen = Screen.Home },
                                         onOpenSeries = { id -> openPlayer(Screen.Watch(groupId = id, backTo = Screen.Search)) },
-                                        onPlayVideo = { fileId -> openPlayer(Screen.Stream(fileId, Screen.Search)) },
+                                        backEnabled = !fullPlayer,
                                         modifier = bottom
                                     )
                                     // Handled by the player layer below.
@@ -566,10 +566,7 @@ class MainActivity : ComponentActivity() {
                                             )
                                             is Screen.Stream -> {
                                                 // Snapshot: searching or refreshing must not change what is playing.
-                                                val items = remember {
-                                                    val queue = if (active.backTo == Screen.Search) com.tgmedia.app.ui.search.SearchQueue.items else emptyList()
-                                                    queue.ifEmpty { ChannelRepository.videoItems() }
-                                                }
+                                                val items = remember { ChannelRepository.videoItems() }
                                                 val startIndex = items.indexOfFirst { it.videoFileId == active.startFileId }.coerceAtLeast(0)
                                                 StreamingPlayerScreen(
                                                     items = items,
