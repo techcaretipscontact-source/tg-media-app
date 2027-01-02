@@ -93,45 +93,11 @@ private fun sameShow(x: String, y: String): Boolean {
     return (shortest >= 4 && (p == q + "s" || q == p + "s")) || (shortest >= 5 && distance(p, q) <= 2)
 }
 
-/** The same episode found in two joined groups becomes one episode with both qualities. */
-private fun joinEpisodes(start: Draft, sid: String): Draft {
-    var draft = start
-    val numbered = draft.group(sid)!!.episodes.filter { it.episode != null }.groupBy { it.season to it.episode }
-    for (same in numbered.values.filter { it.size > 1 }) {
-        // The one that already has the most qualities takes in the others.
-        val keep = same.maxByOrNull { it.qualities.size }!!
-        for (other in same.filter { it.main != keep.main }) {
-            val kept = draft.group(sid)!!.episodes.first { it.main == keep.main }
-            // Every video of it is already a quality of the kept episode.
-            if (other.qualities.all { q -> kept.qualities.any { it.id == q.id } }) {
-                draft = draft.removeEpisode(sid, other.main)
-                continue
-            }
-            val have = kept.qualities.map { it.height }
-            if (other.qualities.any { it.height in have }) continue
-            for (q in other.qualities) draft = draft.moveQuality(sid, other.main, q.id, sid, keep.main)
-        }
-    }
-    return draft
-}
-
-/** Groups of one show that were saved or made under two spellings are shown as one. */
-private fun joinGroups(start: Draft, same: (String, String) -> Boolean): Draft {
-    var draft = start
-    // The group with a cover stays, then one not named in all capitals, then the biggest.
-    val order = start.groups.sortedWith(
-        compareBy<DraftGroup>({ it.coverFileId == 0 }, { g -> g.name.none { it.isLowerCase() } }, { -it.episodes.size })
-    )
-    for (target in order) {
-        if (draft.group(target.sid) == null) continue
-        val others = draft.groups.filter { it.sid != target.sid && it.kind == target.kind && same(it.name, target.name) }
-        for (other in others) draft = draft.merge(other.sid, target.sid)
-        if (others.isNotEmpty()) draft = joinEpisodes(draft, target.sid)
-        val g = draft.group(target.sid)!!
-        val clean = CaptionParser.tidy(g.name)
-        if (clean.isNotEmpty() && clean != g.name) draft = draft.change(g.sid) { it.copy(name = clean) }
-    }
-    return draft
+/** Puts the episode in its place. An order arranged by hand is not sorted again. */
+internal fun addEpisode(list: List<DraftEpisode>, ep: DraftEpisode): List<DraftEpisode> = when {
+    list.any { it.main == ep.main } -> list.map { if (it.main == ep.main) ep else it }
+    list == sortEpisodes(list) -> sortEpisodes(list + ep)
+    else -> list + ep
 }
 
 private data class EpisodeKey(
@@ -147,7 +113,7 @@ private fun infoOf(v: Video?, id: Long): String {
     return listOf(p.show, number).filter { it.isNotEmpty() }.joinToString(" ")
 }
 
-private fun qualityOf(v: Video): DraftQuality {
+internal fun qualityOf(v: Video): DraftQuality {
     val q = v.parsed?.quality ?: v.height
     return DraftQuality(v.id, q.toString() + "p", q)
 }
@@ -194,11 +160,16 @@ internal fun buildDraft(videos: List<Video>, aliases: Map<String, String> = empt
     val byEpisode = LinkedHashMap<EpisodeKey, ArrayList<Video>>()
     var nameless = 0
     var duplicates = 0
-    for (v in videos.filter { it.parsed != null }.sortedBy { it.id }) {
+    // Only untouched videos: nothing already given a quality, grouped or set aside.
+    val done = groups.flatMap { g -> g.episodes.map { it.main } }.toHashSet()
+    val hidden = SeriesRepository.hidden.value
+    val untouched = videos.filter {
+        it.id !in done && it.id !in sets && !QualityStore.isCopy(it.id) && it.id !in hidden
+    }
+    for (v in untouched.filter { it.parsed != null }) {
         val p = v.parsed!!
         if (p.show.isEmpty()) {
-            val main = QualityStore.mainOf(v.id)
-            if (groups.none { g -> g.episodes.any { it.main == main } }) nameless++
+            nameless++
             continue
         }
         val key = EpisodeKey(spelling.getValue(p.show), p.isFanDub, p.isMovie, p.season, p.episode)
@@ -207,51 +178,32 @@ internal fun buildDraft(videos: List<Video>, aliases: Map<String, String> = empt
 
     var stamp = System.currentTimeMillis()
     for ((key, posts) in byEpisode) {
-        val existing = posts.map { QualityStore.mainOf(it.id) }.firstOrNull { sets.containsKey(it) }
-        val grouped = existing ?: posts.firstOrNull { p -> groups.any { g -> g.episodes.any { it.main == p.id } } }?.id
-        val old = (existing?.let { sets[it] }.orEmpty()).map { DraftQuality(it.messageId, it.label, it.height) }
-        val list = ArrayList(old)
-        if (list.isEmpty() && grouped != null) byId[grouped]?.let { list.add(qualityOf(it)) }
-        val fresh = posts.filter { post ->
-            list.none { it.id == post.id } && (QualityStore.mainOf(post.id) == post.id) && !sets.containsKey(post.id)
+        val suffix = if (key.movie && key.fanDub) MOVIE_SUFFIX else ""
+        var index = groups.indexOfFirst { same(it.name, key.name + suffix) && it.kind == key.kind }
+        val before = if (index < 0) null else groups[index].episodes.firstOrNull {
+            (key.movie || it.episode != null) && it.season == key.season && it.episode == key.episode
         }
+        val list = ArrayList(before?.qualities.orEmpty())
         // Of two with the same quality, the one with more than one audio wins, then the newest.
-        val ranked = fresh.sortedWith(compareBy<Video>({ it.parsed?.multiAudio != true }, { -it.id }))
-        for (post in ranked.sortedBy { if (qualityOf(it).height == DEFAULT_MAIN) 0 else 1 }) {
+        for (post in posts.sortedWith(compareBy<Video>({ it.parsed?.multiAudio != true }, { -it.id }))) {
             val q = qualityOf(post)
             if (list.any { it.height == q.height }) duplicates++ else list.add(q)
         }
-        val main = grouped
+        if (list.size == before?.qualities?.size) continue
+        val main = before?.main
             ?: (list.firstOrNull { it.height == DEFAULT_MAIN } ?: list.maxByOrNull { it.height })?.id
             ?: continue
-
-        val p = posts.first().parsed!!
-        val suffix = if (key.movie && key.fanDub) MOVIE_SUFFIX else ""
-        var index = groups.indexOfFirst { g -> g.episodes.any { it.main == main } }
-        if (index < 0) index = groups.indexOfFirst { same(it.name, key.name + suffix) && it.kind == key.kind }
         if (index < 0) {
             val sid = java.lang.Long.toString(stamp++, 36)
             groups.add(DraftGroup(sid, key.name + suffix, key.kind, emptyList(), isNew = true, dirty = true))
             index = groups.lastIndex
         }
         val group = groups[index]
-        val before = group.episodes.firstOrNull { it.main == main }
-        var ep = before ?: DraftEpisode(main, null, null, null, emptyList(), infoOf(byId[main], main))
-        ep = ep.copy(qualities = list)
-        // Numbers already saved, perhaps fixed by hand, are kept.
-        val badge = badges[main]
-        ep = if (badge != null) {
-            ep.copy(season = badge.season, episode = badge.episode, absolute = badge.absolute)
-        } else {
-            ep.copy(season = key.season, episode = key.episode, absolute = posts.firstNotNullOfOrNull { it.parsed!!.absolute })
-        }
-        val inList = list.map { it.id }.toSet()
-        val others = group.episodes.filter { it.main != main && it.main !in inList }
-        val changed = before == null || before.qualities.map { it.id }.toSet() != inList ||
-            before.badge != ep.badge || others.size != group.episodes.size - 1
-        if (changed) {
-            groups[index] = group.copy(episodes = sortEpisodes(others + ep), dirty = true)
-        }
+        val ep = before?.copy(qualities = list) ?: DraftEpisode(
+            main, key.season, key.episode, posts.firstNotNullOfOrNull { it.parsed!!.absolute }, list,
+            infoOf(byId[main], main)
+        )
+        groups[index] = group.copy(episodes = addEpisode(group.episodes, ep), dirty = true)
     }
 
     val unread = videos.filter { it.parsed == null }
@@ -264,5 +216,5 @@ internal fun buildDraft(videos: List<Video>, aliases: Map<String, String> = empt
             report.append("\n  - ").append(it.caption.replace('\n', ' ').take(60).ifBlank { "(no caption)" })
         }
     }
-    return joinGroups(Draft(groups, report.toString()), ::same)
+    return Draft(groups, report.toString())
 }
