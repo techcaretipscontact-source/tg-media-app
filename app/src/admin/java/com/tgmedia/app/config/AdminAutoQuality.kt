@@ -116,9 +116,8 @@ internal fun AutoQualityDialog(ids: List<Long>, onDismiss: () -> Unit) {
                     )
                 }
                 problem = saveGroup(
-                    Draft(listOf(draftGroup), ""), draftGroup.sid, {}, { message = it },
-                    linksOnly = target == NO_GROUP
-                )
+                    Draft(listOf(draftGroup), ""), draftGroup.sid, {}, linksOnly = target == NO_GROUP
+                ) { message = it }
             }
             if (problem == null && result.duplicates.isNotEmpty()) {
                 message = "Hiding duplicates..."
