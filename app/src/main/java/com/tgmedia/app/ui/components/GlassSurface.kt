@@ -155,17 +155,17 @@ private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float) {
 
     // The same rim as the lens on the tab bar: bright at the top left and bottom right,
     // faint in between. Its width follows the Texture setting, and is thin with Liquid off.
-    val rimWidth = if (look.settings.liquid) (look.bezel * 0.18f).toPx() else 1.dp.toPx()
+    val rimWidth = if (look.settings.liquid) (look.bezel * 0.09f).toPx() else 0.8.dp.toPx()
     // White alone disappears on a white page.
     if (look.isLight) {
         insetStroke(SolidColor(edgeBase.copy(alpha = 0.10f)), 1.dp.toPx(), radiusPx)
     }
     insetStroke(
         Brush.linearGradient(
-            0f to Color.White.copy(alpha = 0.45f),
-            0.3f to Color.White.copy(alpha = 0.10f),
-            0.7f to Color.White.copy(alpha = 0.10f),
-            1f to Color.White.copy(alpha = 0.45f),
+            0f to Color.White.copy(alpha = 0.26f),
+            0.3f to Color.White.copy(alpha = 0.06f),
+            0.7f to Color.White.copy(alpha = 0.06f),
+            1f to Color.White.copy(alpha = 0.26f),
             start = Offset.Zero,
             end = Offset(size.width, size.height)
         ),
