@@ -77,6 +77,9 @@ private val CATEGORIES = listOf("All", "Series", "Movies", "FanDub")
 // How far the category row moves up on scroll. A small gap stays below Search and Refresh.
 private val CATEGORY_LIFT = 16.dp
 
+// Where the hero picture starts: just below Search and Refresh.
+private val HERO_TOP = 64.dp
+
 /**
  * Home. Everything on it is chosen by the admin:
  * the kind of each group, the Featured cards (and so the hero), the Latest episodes and the
@@ -266,6 +269,11 @@ fun HomeScreen(
         return if (activeList.firstVisibleItemIndex > 0) max else activeList.firstVisibleItemScrollOffset.coerceAtMost(max)
     }
 
+    // In Series, Movies and FanDub the chosen name is a big title while the page is at the very top.
+    val atTop by remember(listState) {
+        derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 8 }
+    }
+
     fun selectCategory(index: Int) {
         category = index
         activeIndex = 0
@@ -299,8 +307,11 @@ fun HomeScreen(
                     if (gridGroups == null) {
                         item(key = "hero") {
                             if (heroGroup != null) {
-                                // The admin's own photos are used on All only.
-                                HeroSection(group = heroGroup, photos = if (category == 0) heroPhotos else emptyMap())
+                                Column {
+                                    Spacer(Modifier.height(topInset + HERO_TOP))
+                                    // The admin's own photos are used on All only.
+                                    HeroSection(group = heroGroup, photos = if (category == 0) heroPhotos else emptyMap())
+                                }
                             } else {
                                 Spacer(Modifier.height(topInset + HOME_HEADER_HEIGHT))
                             }
@@ -359,7 +370,8 @@ fun HomeScreen(
                             item(key = "fandub") { PosterRow(fandubs, openGroup) }
                         }
                     } else {
-                        item(key = "gridTop") { Spacer(Modifier.height(topInset + HOME_HEADER_HEIGHT + 8.dp)) }
+                        // Leaves room for the big title under the category row.
+                        item(key = "gridTop") { Spacer(Modifier.height(topInset + HOME_HEADER_HEIGHT + 36.dp)) }
                         items(gridGroups.chunked(3), key = { row -> "grid:" + row.first().id }) { row ->
                             PosterGridRow(row, openGroup)
                         }
@@ -404,6 +416,7 @@ fun HomeScreen(
             CategoryRow(
                 CATEGORIES,
                 category,
+                if (!showCached && category != 0 && atTop) category else -1,
                 Modifier.align(Alignment.TopCenter)
                     .padding(top = topInset + CATEGORY_BAR_TOP)
                     .offset { IntOffset(0, -liftPx()) },
