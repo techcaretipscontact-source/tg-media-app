@@ -194,7 +194,6 @@ internal fun buildDraft(videos: List<Video>, aliases: Map<String, String> = empt
     val byEpisode = LinkedHashMap<EpisodeKey, ArrayList<Video>>()
     var nameless = 0
     var duplicates = 0
-    // Oldest first, so the first upload of a quality is the one that is kept.
     for (v in videos.filter { it.parsed != null }.sortedBy { it.id }) {
         val p = v.parsed!!
         if (p.show.isEmpty()) {
@@ -216,7 +215,9 @@ internal fun buildDraft(videos: List<Video>, aliases: Map<String, String> = empt
         val fresh = posts.filter { post ->
             list.none { it.id == post.id } && (QualityStore.mainOf(post.id) == post.id) && !sets.containsKey(post.id)
         }
-        for (post in fresh.sortedBy { if (qualityOf(it).height == DEFAULT_MAIN) 0 else 1 }) {
+        // Of two with the same quality, the one with more than one audio wins, then the newest.
+        val ranked = fresh.sortedWith(compareBy<Video>({ it.parsed?.multiAudio != true }, { -it.id }))
+        for (post in ranked.sortedBy { if (qualityOf(it).height == DEFAULT_MAIN) 0 else 1 }) {
             val q = qualityOf(post)
             if (list.any { it.height == q.height }) duplicates++ else list.add(q)
         }
