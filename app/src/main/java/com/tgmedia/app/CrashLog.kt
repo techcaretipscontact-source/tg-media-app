@@ -70,7 +70,7 @@ fun CrashReportDialog() {
         text = {
             Text(
                 text,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())
             )
         },
