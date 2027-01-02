@@ -167,9 +167,10 @@ internal suspend fun saveGroup(
     start: Draft,
     sid: String,
     update: (Draft) -> Unit,
-    onStep: (String) -> Unit,
     // Only the quality links and episode numbers, without a main group.
-    linksOnly: Boolean = false
+    linksOnly: Boolean = false,
+    // Last, so callers can pass it as a trailing lambda.
+    onStep: (String) -> Unit
 ): String? {
     var draft = start
     fun current(): DraftGroup = draft.group(sid)!!
