@@ -71,7 +71,7 @@ fun AdminGroupButton() {
         TextButton(onClick = { auto = true }) { Text("Auto") }
     }
     // Main groups are opened, not picked.
-    if (tab != 2) {
+    if (tab < 2) {
         TextButton(onClick = { if (active) GroupSelection.cancel() else GroupSelection.start() }) {
             Text(if (active) "Cancel" else "Select")
         }
