@@ -10,12 +10,14 @@ data class ParsedCaption(
     val absolute: Int?,
     val quality: Int?,
     val isMovie: Boolean = false,
-    val isFanDub: Boolean = false
+    val isFanDub: Boolean = false,
+    val multiAudio: Boolean = false
 )
 
 /**
- * Reads two caption styles: one line ("Naruto Shippuden S19 Ep20 (413) 720p") and a list of
- * "Season: 01" lines. Anything it cannot read gives null, so nothing is guessed.
+ * Reads the show name, season, episode and quality from a caption, whatever its decoration:
+ * "Name S19 Ep20 (413) 720p", "Season ➠ 02", "02x12", "S : 02" and so on. A caption with no
+ * episode number (and not marked as a movie) gives null, so nothing is guessed.
  */
 object CaptionParser {
     private const val SMALL_CAPS = "ᴀʙᴄᴅᴇꜰғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡʏᴢ"
@@ -23,21 +25,58 @@ object CaptionParser {
 
     private val SPACES = Regex("[\\s\\u00A0]+")
     private val LEADING_SYMBOLS = Regex("^[^\\p{L}\\p{N}\\[(]+")
-    private val NAME_LINE = Regex("^(?:anime|name|title|series|movie)(?: name)? ?(?::-|:) ?(.+)$", RegexOption.IGNORE_CASE)
-    private val KEY_LINE = Regex(
-        "^(season|episodes?|quality|language|audio(?: track)?|type|genres?) ?(?::-|[:\\-–=])[:\\- ]*(.*)$",
-        RegexOption.IGNORE_CASE
+    private val TAGS = Regex("\\[[^\\]\n]*@[^\\]\n]*\\]|@\\w+|https?://\\S+|t\\.me/\\S+")
+
+    // Anything that is not a letter or a digit may sit between a word and its number.
+    private const val GAP = "[^\\p{L}\\p{N}]{0,16}"
+    private fun rx(p: String) = Regex(p, setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+
+    private val BOTH = listOf(
+        rx("(?<![\\p{L}\\p{N}])S ?(\\d{1,2})[^\\p{L}\\p{N}]{0,8}E(?:P|pisode)?[ ._]?(\\d{1,4})(?!\\d)"),
+        rx("^(\\d{1,2})x(\\d{1,4})(?!\\d)")
     )
-    private val ONE_LINE = Regex(
-        "^(.+?)[ ._\\-|]+S ?(\\d{1,3})[ ._\\-]*E(?:P|pisode)? ?(\\d{1,4})(?!\\d)(?: ?\\((\\d{1,5})\\))?(.*)$",
-        RegexOption.IGNORE_CASE
+    // "[02] Season" and "2nd Season" come first, or the next line's number would be taken.
+    private val SEASON = listOf(
+        rx("(?<!\\d)(\\d{1,2})(?:st|nd|rd|th|\\]) ?season"),
+        rx("(?<!\\p{L})season(?: no)?$GAP(\\d{1,2})(?!\\d)"),
+        rx("^s ?[:=\\-─━_] ?(\\d{1,2})(?!\\d)"),
+        rx("(?<![\\p{L}\\p{N}])S(\\d{1,2})(?![\\p{L}\\p{N}])")
     )
-    private val SEASON_EPISODE = Regex("S ?(\\d{1,3}) ?E(?:P)? ?(\\d{1,4})", RegexOption.IGNORE_CASE)
+    private val EPISODE = listOf(
+        rx("(?<!\\d)(\\d{1,4})(?:st|nd|rd|th|\\]) ?episode"),
+        rx("(?<!\\p{L})(?:episode|ep)(?: no)?$GAP(\\d{1,4})(?![\\dp])"),
+        rx("(?<![\\p{L}\\p{N}])E(\\d{1,4})(?![\\p{L}\\p{N}])")
+    )
     private val QUALITY = Regex("(?<!\\d)(\\d{3,4}) ?p(?![a-z])", RegexOption.IGNORE_CASE)
-    private val NUMBER = Regex("\\d{1,4}")
+    private val ABSOLUTE = Regex("\\((\\d{2,5})\\)")
+    private val NAME_LINE = Regex(
+        "^(?:chapter of )?(?:anime|name|title|series|movie|video)(?: name)? ?(?:[:=━]|:-| - ) ?(.+)$",
+        RegexOption.IGNORE_CASE
+    )
+    private val NAME_ALONE = Regex("^(?:name|title)$", RegexOption.IGNORE_CASE)
+    // Where the numbers start on a line that begins with the name.
+    private val CUT = Regex(
+        "[ ._|\\-\\[(]+(?:S ?\\d{1,2}(?!\\p{L})|S\\d{1,2}E\\d|season\\b|episode\\b|EP? ?\\d|\\d{3,4} ?p\\b)",
+        RegexOption.IGNORE_CASE
+    )
+    private val FIELD = Regex(
+        "^(?:season|episode|ep|quality|resolution|audio|language|lang|dub|status|type|video|print|format|hd|fhd|full hd|id|track|edition|version|release|sound|size|tag|official|hindi|s|e|res|aud)\\b|^\\d",
+        RegexOption.IGNORE_CASE
+    )
+    // Headers such as "ANIME RELEASE" or "NEW EPISODE" are made only of these words.
+    private val HEADER_WORDS = (
+        "anime release new update episode drop log file card pulse hd post video info information data " +
+            "station zone premiere alert time for now available fresh incoming is here media express stream " +
+            "feed notice catalog moments corner book digital hub collection world arena universe empire " +
+            "store download final next level quality watch enjoy thanks joining the don t miss it details " +
+            "flix lover hindi dub of and"
+        ).split(" ").toSet()
     // "unfficial" is how some channels actually spell it.
     private val FAN_DUB = Regex("fan ?-?dub|un-?o?fficial|hq ?-?dub|dub(?:bed)? ?by", RegexOption.IGNORE_CASE)
-    private val NOT_A_NAME = Regex("@|https?:|t\\.me/|\\bjoin\\b|powered by|dub(?:bed)? ?by", RegexOption.IGNORE_CASE)
+    private val NOT_A_NAME = Regex("powered by|\\bjoin\\b|dub(?:bed)? ?by", RegexOption.IGNORE_CASE)
+    private val LANGUAGES = Regex("\\b(hindi|tamil|telugu|english|eng|japanese|jap|bengali|malayalam|kannada)\\b", RegexOption.IGNORE_CASE)
+    private val MULTI = Regex("(multi|dual) ?-?audio", RegexOption.IGNORE_CASE)
+    private val MOVIE = Regex("^(?:type ?[:\\-] ?movie|movie(?: name)? ?[:\\-])", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
 
     // "(S- 01)" or "Season 2" at the end of a name.
     private val SEASON_TAG = Regex(
@@ -49,7 +88,7 @@ object CaptionParser {
     /** A show name without ticks, emoji, a season tag or a stray bracket. */
     fun tidy(raw: String): String = strip(raw).replace(SEASON_TAG, "").trim(*EDGES)
 
-    private val EDGES = charArrayOf(' ', '-', '.', '_', '|', ':', '*', ',')
+    private val EDGES = charArrayOf(' ', '-', '.', '_', '|', ':', '*', ',', '「', '」', '『', '』', '【', '】')
 
     private fun strip(raw: String): String {
         var name = raw.replace(DECORATION, " ").replace(SPACES, " ").trim(*EDGES)
@@ -81,65 +120,55 @@ object CaptionParser {
         return name.split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercaseChar() } }
     }
 
+    private fun find(patterns: List<Regex>, text: String): MatchResult? =
+        patterns.firstNotNullOfOrNull { it.find(text) }
+
+    private fun isHeader(line: String): Boolean =
+        line.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }.all { it in HEADER_WORDS }
+
+    private fun nameIn(lines: List<String>): String {
+        for ((i, line) in lines.withIndex()) {
+            val value = NAME_LINE.find(line)?.groupValues?.get(1)
+                ?: if (NAME_ALONE.matches(line.trim(' ', ':'))) lines.getOrNull(i + 1) else null
+            if (value != null && value.any { it.isLetter() } && !QUALITY.containsMatchIn(value)) return value
+        }
+        for (line in lines) {
+            if (NOT_A_NAME.containsMatchIn(line) || FIELD.containsMatchIn(line)) continue
+            val head = CUT.find(line)?.let { line.substring(0, it.range.first) } ?: line
+            if (head.any { it.isLetter() } && !isHeader(head)) return head
+        }
+        return ""
+    }
+
     fun parse(caption: String): ParsedCaption? {
-        val whole = plain(caption)
-        val lines = whole.lines()
+        val lines = plain(caption).replace(TAGS, " ").lines()
             .map { it.replace(SPACES, " ").replace(LEADING_SYMBOLS, "").trim() }
             .filter { line -> line.any { it.isLetterOrDigit() } }
         if (lines.isEmpty()) return null
-        val fan = FAN_DUB.containsMatchIn(whole)
+        val text = lines.joinToString("\n")
 
-        var name = ""
-        var season: Int? = null
-        var episode: Int? = null
-        var quality: Int? = null
-        var movie = false
-        var keys = 0
-        for (line in lines) {
-            val named = NAME_LINE.find(line)
-            val key = KEY_LINE.find(line)
-            if (named != null) {
-                name = named.groupValues[1]
-            } else if (key != null) {
-                keys++
-                val field = key.groupValues[1].lowercase()
-                val value = key.groupValues[2]
-                val both = SEASON_EPISODE.find(value)
-                when {
-                    both != null -> {
-                        season = both.groupValues[1].toInt()
-                        episode = both.groupValues[2].toInt()
-                    }
-                    field == "season" -> season = NUMBER.find(value)?.value?.toInt()
-                    field.startsWith("episode") -> episode = NUMBER.find(value)?.value?.toInt()
-                    field == "quality" -> quality = QUALITY.find(value)?.groupValues?.get(1)?.toInt()
-                        ?: if (value.contains("4k", ignoreCase = true)) 2160 else null
-                    field == "type" -> movie = value.contains("movie", ignoreCase = true)
-                }
-            } else if (keys == 0 && name.isEmpty() && !NOT_A_NAME.containsMatchIn(line)) {
-                // The name is the first free line above the list.
-                name = line
-            }
-        }
-
-        // No list, or a list without the numbers: they may be on the first line.
-        if (keys == 0 || (!movie && episode == null)) {
-            val first = lines.first()
-            if (KEY_LINE.containsMatchIn(first)) return null
-            val m = ONE_LINE.find(first) ?: return null
-            val show = cleanName(m.groupValues[1])
-            if (show.isEmpty()) return null
-            return ParsedCaption(
-                show, m.groupValues[2].toInt(), m.groupValues[3].toInt(), m.groupValues[4].toIntOrNull(),
-                QUALITY.find(m.groupValues[5])?.groupValues?.get(1)?.toIntOrNull() ?: quality, false, fan
-            )
-        }
+        val movie = MOVIE.containsMatchIn(text)
+        val both = find(BOTH, text)
+        val season = both?.groupValues?.get(1)?.toInt() ?: find(SEASON, text)?.groupValues?.get(1)?.toInt()
+        val found = both?.groups?.get(2) ?: find(EPISODE, text)?.groups?.get(1)
+        val episode = found?.value?.toInt()
         if (!movie && episode == null) return null
+
+        // "(413)" right after the episode is the number counted from the very first one.
+        val absolute = found?.let { ABSOLUTE.find(text.substring(it.range.last + 1).take(10))?.groupValues?.get(1)?.toInt() }
+        // A list such as "480p / 720p / 1080p" says nothing about this file.
+        val sizes = QUALITY.findAll(text).map { it.groupValues[1].toInt() }.toSet()
+        val quality = sizes.singleOrNull() ?: if (sizes.isEmpty() && text.contains("4k", ignoreCase = true)) 2160 else null
+
+        val raw = nameIn(lines)
+        val languages = LANGUAGES.findAll(text).map { it.value.lowercase().take(3) }.toSet()
         return ParsedCaption(
-            cleanName(name),
-            if (movie) null else season ?: seasonIn(name) ?: 1,
+            cleanName(raw),
+            if (movie) null else season ?: seasonIn(raw) ?: 1,
             if (movie) null else episode,
-            null, quality, movie, fan
+            if (movie) null else absolute,
+            quality, movie, FAN_DUB.containsMatchIn(plain(caption)),
+            MULTI.containsMatchIn(text) || languages.size > 1
         )
     }
 
