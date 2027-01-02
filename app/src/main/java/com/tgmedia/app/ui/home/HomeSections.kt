@@ -5,6 +5,11 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.heightIn
 import com.tgmedia.app.ui.nameLines
 import com.tgmedia.app.ui.components.glassGloss
@@ -168,8 +173,8 @@ fun HeroSection(group: SeriesGroup?, photos: Map<String, Int> = emptyMap()) {
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
                         0f to look.bg.copy(alpha = 0.92f),
-                        0.35f to look.bg.copy(alpha = 0.6f),
-                        0.55f to look.bg.copy(alpha = 0f),
+                        0.12f to look.bg.copy(alpha = 0.5f),
+                        0.3f to look.bg.copy(alpha = 0f),
                         0.64f to look.bg.copy(alpha = 0f),
                         0.82f to look.bg.copy(alpha = 0.75f),
                         1f to look.bg
@@ -218,28 +223,71 @@ val HERO_HEIGHT = 300.dp
 val CATEGORY_BAR_TOP = 74.dp
 val HOME_HEADER_HEIGHT = 122.dp
 
-/** Stays in place while the page scrolls under it. [color] is chosen by the page behind. */
+/**
+ * Stays in place while the page scrolls under it. [color] is chosen by the page behind.
+ * The name at [dropped] moves below the row, to the left, and grows into a title. -1 means none.
+ */
 @Composable
-fun CategoryRow(names: List<String>, selected: Int, modifier: Modifier = Modifier, color: Color, onSelect: (Int) -> Unit) {
-    Row(
+fun CategoryRow(
+    names: List<String>,
+    selected: Int,
+    dropped: Int,
+    modifier: Modifier = Modifier,
+    color: Color,
+    onSelect: (Int) -> Unit
+) {
+    // 0 = in the row, 1 = the big title below it.
+    val drops = names.indices.map { index ->
+        animateFloatAsState(if (index == dropped) 1f else 0f, tween(320), label = "categoryDrop")
+    }
+    Layout(
         modifier = modifier
             .padding(horizontal = 16.dp)
             .fillMaxWidth()
             .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        names.forEachIndexed { index, name ->
-            val isSelected = index == selected
-            Text(
-                text = name,
-                color = color.copy(alpha = if (isSelected) 1f else 0.7f),
-                fontSize = 15.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                modifier = Modifier
-                    .pressable { onSelect(index) }
-                    .padding(horizontal = 8.dp, vertical = 10.dp)
-            )
+        content = {
+            names.forEachIndexed { index, name ->
+                val isSelected = index == selected
+                Text(
+                    text = name,
+                    color = color.copy(alpha = if (isSelected) 1f else 0.7f),
+                    fontSize = 15.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier
+                        .graphicsLayer {
+                            val scale = 1f + 0.4f * drops[index].value
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = TransformOrigin(0f, 0.5f)
+                        }
+                        .pressable { onSelect(index) }
+                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                )
+            }
+        }
+    ) { measurables, constraints ->
+        val items = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val width = constraints.maxWidth
+        val rowHeight = items.maxOf { it.height }
+        // The names still in the row share its width evenly.
+        var used = 0f
+        var count = 0f
+        items.forEachIndexed { i, item ->
+            val inRow = 1f - drops[i].value
+            used += item.width * inRow
+            count += inRow
+        }
+        val gap = (width - used) / (count + 1f)
+        // Lines the title up with the left edge of the cards.
+        val titleX = -12.dp.toPx()
+        val height = rowHeight + (rowHeight * drops.maxOf { it.value }).roundToInt()
+        layout(width, height) {
+            var x = gap
+            items.forEachIndexed { i, item ->
+                val d = drops[i].value
+                item.place((x + (titleX - x) * d).roundToInt(), (rowHeight * d).roundToInt())
+                x += (item.width + gap) * (1f - d)
+            }
         }
     }
 }
