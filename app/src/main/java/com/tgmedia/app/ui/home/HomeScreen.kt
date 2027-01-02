@@ -1,6 +1,8 @@
 package com.tgmedia.app.ui.home
 
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.lazy.items
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.IntOffset
@@ -89,7 +91,9 @@ fun HomeScreen(
     onEditFeatured: () -> Unit = {},
     onEditLatest: () -> Unit = {},
     // Status bar height: the hero picture goes behind it.
-    topInset: Dp = 0.dp
+    topInset: Dp = 0.dp,
+    // False while the full screen player is on top: Back belongs to the player then.
+    backEnabled: Boolean = true
 ) {
     val look = LocalAppLook.current
     val liveState by ChannelRepository.state.collectAsState()
@@ -166,16 +170,9 @@ fun HomeScreen(
         map
     }
 
-    fun matches(g: SeriesGroup): Boolean = when (category) {
-        1 -> g.kind == GroupKind.SERIES
-        2 -> g.kind == GroupKind.MOVIE
-        3 -> g.kind == GroupKind.FANDUB
-        else -> true
-    }
-
     val chosenFeatured = home.featured?.mapNotNull { byId[it] } ?: emptyList()
     val featuredAll = if (chosenFeatured.isNotEmpty()) chosenFeatured else series.take(3)
-    val featured = featuredAll.filter { matches(it) }
+    val featured = featuredAll
     val heroGroup = featured.getOrNull(activeIndex) ?: featured.firstOrNull()
 
     val fallbackItems = if (home.latest == null && ready != null && ready.query.isEmpty()) {
@@ -187,15 +184,18 @@ fun HomeScreen(
     val latestEntries = latestItems.mapNotNull { item ->
         val pair = episodeMap[item.messageId]
         if (pair == null) null else LatestEntry(pair.first, item, pair.second, badges[item.messageId])
-    }.filter { matches(it.group) }
+    }
 
     val newSeries = series.filter { it.kind == GroupKind.SERIES }
     val movies = series.filter { it.kind == GroupKind.MOVIE }
     val fandubs = series.filter { it.kind == GroupKind.FANDUB }
-    val showLatest = category != 2
-    val showNewSeries = category == 0 || category == 1
-    val showMovies = category == 0 || category == 2
-    val showFandub = category == 0 || category == 3
+    // Series, Movies and FanDub are plain grids: no hero, Featured or Latest episodes.
+    val gridGroups = when (category) {
+        1 -> newSeries
+        2 -> movies
+        3 -> fandubs
+        else -> null
+    }
 
     // Remember titles and their places for the next time there is no internet.
     if (online && loaded && percent == null && ready != null && ready.query.isEmpty()) {
@@ -235,7 +235,7 @@ fun HomeScreen(
 
     val listState = rememberLazyListState()
     val heroPhotos by SeriesRepository.heroes.collectAsState()
-    val overHero = !showCached && state is ChannelState.Ready && heroGroup != null
+    val overHero = !showCached && category == 0 && state is ChannelState.Ready && heroGroup != null
     val headerPx = with(LocalDensity.current) { (topInset + HOME_HEADER_HEIGHT).toPx() }
     // 0 while the picture is behind the header, 1 once the page has scrolled past it.
     val scrolled by remember(overHero, headerPx) {
@@ -266,6 +266,14 @@ fun HomeScreen(
         return if (activeList.firstVisibleItemIndex > 0) max else activeList.firstVisibleItemScrollOffset.coerceAtMost(max)
     }
 
+    fun selectCategory(index: Int) {
+        category = index
+        activeIndex = 0
+        listState.requestScrollToItem(0)
+    }
+
+    BackHandler(enabled = backEnabled && !showCached && category != 0) { selectCategory(0) }
+
     Box(modifier = modifier.fillMaxSize()) {
         if (showCached) {
             CachedHomeList(cached, blocked, Modifier.liquidBackdropSource(topBackdrop), topInset, cachedListState)
@@ -288,68 +296,75 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxSize().liquidBackdropSource(topBackdrop).rubberBand(),
                     contentPadding = PaddingValues(bottom = 110.dp)
                 ) {
-                    item(key = "hero") {
-                        if (heroGroup != null) {
-                            // The admin's own photos are used on All only.
-                            HeroSection(group = heroGroup, photos = if (category == 0) heroPhotos else emptyMap())
-                        } else {
-                            Spacer(Modifier.height(topInset + HOME_HEADER_HEIGHT))
+                    if (gridGroups == null) {
+                        item(key = "hero") {
+                            if (heroGroup != null) {
+                                // The admin's own photos are used on All only.
+                                HeroSection(group = heroGroup, photos = if (category == 0) heroPhotos else emptyMap())
+                            } else {
+                                Spacer(Modifier.height(topInset + HOME_HEADER_HEIGHT))
+                            }
                         }
-                    }
-                    if (featured.isNotEmpty() || isAdmin) {
-                        item(key = "featured") {
-                            // Sits on the lower part of the hero picture.
-                            Column(if (heroGroup != null) Modifier.pullUp(36.dp) else Modifier) {
-                                if (isAdmin) {
-                                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                                        AdminHomeEditButton("Edit featured", onEditFeatured)
+                        if (featured.isNotEmpty() || isAdmin) {
+                            item(key = "featured") {
+                                // Sits on the lower part of the hero picture.
+                                Column(if (heroGroup != null) Modifier.pullUp(36.dp) else Modifier) {
+                                    if (isAdmin) {
+                                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                                            AdminHomeEditButton("Edit featured", onEditFeatured)
+                                        }
+                                    }
+                                    if (featured.isNotEmpty()) {
+                                        FeaturedStrip(
+                                            items = featured,
+                                            resetKey = category,
+                                            onActiveChange = { activeIndex = it },
+                                            onOpen = openGroup,
+                                            onPlay = { g -> onPlayGroup(g, null) }
+                                        )
                                     }
                                 }
-                                if (featured.isNotEmpty()) {
-                                    FeaturedStrip(
-                                        items = featured,
-                                        resetKey = category,
-                                        onActiveChange = { activeIndex = it },
-                                        onOpen = openGroup,
-                                        onPlay = { g -> onPlayGroup(g, null) }
+                            }
+                        }
+                        if (latestEntries.isNotEmpty() || isAdmin) {
+                            item(key = "latestTitle") {
+                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(modifier = Modifier.weight(1f)) { SectionTitle("Latest episodes") }
+                                    AdminHomeEditButton("Edit", onEditLatest)
+                                }
+                            }
+                            item(key = "latest") {
+                                if (latestEntries.isNotEmpty()) {
+                                    LatestRow(latestEntries) { entry -> onPlayGroup(entry.group, entry.item.messageId) }
+                                } else {
+                                    Text(
+                                        "No episodes chosen yet. Tap Edit to choose.",
+                                        color = look.textSecondary,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.padding(horizontal = 20.dp)
                                     )
                                 }
                             }
                         }
-                    }
-                    if (showLatest && (latestEntries.isNotEmpty() || isAdmin)) {
-                        item(key = "latestTitle") {
-                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Box(modifier = Modifier.weight(1f)) { SectionTitle("Latest episodes") }
-                                AdminHomeEditButton("Edit", onEditLatest)
-                            }
+                        if (newSeries.isNotEmpty()) {
+                            item(key = "seriesTitle") { SectionHeader("Series") { selectCategory(1) } }
+                            item(key = "series") { PosterRow(newSeries, openGroup) }
                         }
-                        item(key = "latest") {
-                            if (latestEntries.isNotEmpty()) {
-                                LatestRow(latestEntries) { entry -> onPlayGroup(entry.group, entry.item.messageId) }
-                            } else {
-                                Text(
-                                    "No episodes chosen yet. Tap Edit to choose.",
-                                    color = look.textSecondary,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.padding(horizontal = 20.dp)
-                                )
-                            }
+                        if (movies.isNotEmpty()) {
+                            item(key = "moviesTitle") { SectionHeader("Movies") { selectCategory(2) } }
+                            item(key = "movies") { PosterRow(movies, openGroup) }
+                        }
+                        if (fandubs.isNotEmpty()) {
+                            item(key = "fandubTitle") { SectionHeader("FanDub") { selectCategory(3) } }
+                            item(key = "fandub") { PosterRow(fandubs, openGroup) }
+                        }
+                    } else {
+                        item(key = "gridTop") { Spacer(Modifier.height(topInset + HOME_HEADER_HEIGHT + 8.dp)) }
+                        items(gridGroups.chunked(3), key = { row -> "grid:" + row.first().id }) { row ->
+                            PosterGridRow(row, openGroup)
                         }
                     }
-                    if (showNewSeries && newSeries.isNotEmpty()) {
-                        item(key = "seriesTitle") { SectionTitle("Series") }
-                        item(key = "series") { PosterRow(newSeries, openGroup) }
-                    }
-                    if (showMovies && movies.isNotEmpty()) {
-                        item(key = "moviesTitle") { SectionTitle("Movies") }
-                        item(key = "movies") { PosterRow(movies, openGroup) }
-                    }
-                    if (showFandub && fandubs.isNotEmpty()) {
-                        item(key = "fandubTitle") { SectionTitle("FanDub") }
-                        item(key = "fandub") { PosterRow(fandubs, openGroup) }
-                    }
-                    if (series.isEmpty()) {
+                    if ((gridGroups ?: series).isEmpty()) {
                         item(key = "empty") {
                             Text(
                                 "Nothing here yet.",
@@ -398,8 +413,7 @@ fun HomeScreen(
                 if (showCached) {
                     blocked()
                 } else {
-                    category = it
-                    activeIndex = 0
+                    if (it != category) selectCategory(it)
                 }
             }
         }
