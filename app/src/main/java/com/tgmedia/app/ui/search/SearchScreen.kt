@@ -1,5 +1,7 @@
 package com.tgmedia.app.ui.search
 
+import com.tgmedia.app.ui.components.glassGloss
+import com.tgmedia.app.ui.components.glassChip
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.draw.rotate
@@ -225,7 +227,10 @@ fun SearchScreen(
                     Box(
                         modifier = Modifier
                             .padding(end = 8.dp)
-                            .background(if (on) look.accent else look.text.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
+                            .then(
+                                if (on) Modifier.background(look.accent, RoundedCornerShape(999.dp)).glassGloss(999.dp)
+                                else Modifier.glassChip(999.dp, look.text.copy(alpha = 0.08f))
+                            )
                             .clickable { filter = name }
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                     ) {
