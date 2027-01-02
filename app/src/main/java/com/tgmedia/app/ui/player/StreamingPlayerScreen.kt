@@ -349,6 +349,7 @@ fun StreamingPlayerScreen(
                 override fun onPlaybackStateChanged(state: Int) {
                     isBuffering = state == Player.STATE_BUFFERING
                     val at = latestItems.indexOfFirst { it.messageId == currentId }
+                    if (state == Player.STATE_ENDED) PlaybackPositionStore.markDone(currentId, fileId)
                     if (state == Player.STATE_ENDED && at >= 0 && at < latestItems.size - 1) {
                         // Next-episode auto-play follows the same order as items, which is the
                         // same order the episode chips are built from.
@@ -870,7 +871,8 @@ fun StreamingPlayerScreen(
                             }
                             SeekBar(
                                 playedFraction = (shownPos.toFloat() / durSafe.toFloat()).coerceIn(0f, 1f),
-                                bufferedFraction = (bufferedMs.toFloat() / durSafe.toFloat()).coerceIn(0f, 1f),
+                                // A saved video has nothing to load, so no loaded line is shown offline.
+                                bufferedFraction = if (offline) 0f else (bufferedMs.toFloat() / durSafe.toFloat()).coerceIn(0f, 1f),
                                 onSeekStart = { isDraggingSeek = true },
                                 onSeekChange = { f -> dragPositionMs = (f * durSafe).toLong() },
                                 onSeekFinished = { f ->
