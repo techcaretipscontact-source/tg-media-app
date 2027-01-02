@@ -36,67 +36,18 @@ import com.tgmedia.app.telegram.TelegramAuth
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 import org.drinkless.tdlib.TdApi
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Adds episodes at the end of a saved group, and saves the numbers written in their captions. */
-internal fun addToGroup(context: Context, sid: String, ids: List<Long>) {
-    ChannelRepository.fetchByIds(ids) { items ->
-        MainScope().launch {
-            saveCaptionNumbers(context, items)
-            saveGroupWith(context, sid, ids)
-        }
-    }
+/** Videos waiting to be arranged into a group. The Arrange page is shown by the bottom bar. */
+internal object ArrangeRequest {
+    var pending by mutableStateOf<Pair<String, List<Long>>?>(null)
 }
 
-/** A number the admin already saved is kept. A failure here does not stop the adding. */
-private suspend fun saveCaptionNumbers(context: Context, items: List<MediaItem>) {
-    val found = items.mapNotNull { item ->
-        val number = item.number
-        if (number == null || SeriesRepository.badges.value[item.messageId] != null) null
-        else item.messageId to number
-    }
-    for (chunk in found.chunked(100)) {
-        val list = JSONArray()
-        chunk.forEach { (id, b) ->
-            list.put(JSONArray().put(id).put(b.season ?: 0).put(b.episode ?: 0).put(b.absolute ?: 0))
-        }
-        val text = JSONObject().put("type", "badges").put("list", list).toString()
-        val problem = suspendCoroutine<String?> { next ->
-            SeriesAdmin.sendText(text) { ok, err -> next.resume(if (ok) null else err ?: "Failed to save.") }
-        }
-        if (problem != null) {
-            QualityAdmin.toast(context, "Episode numbers were not saved: " + problem)
-            return
-        }
-        chunk.forEach { (id, b) -> SeriesRepository.setBadgeLocal(id, b) }
-        delay(1200)
-    }
-}
-
-private fun saveGroupWith(context: Context, sid: String, ids: List<Long>) {
-    // Read again here, so a change made meanwhile is not lost.
-    val group = SeriesRepository.series.value.firstOrNull { it.id == sid }
-    if (group == null) {
-        QualityAdmin.toast(context, "This group was not found. Tap Refresh.")
-        return
-    }
-    val eps = (group.episodeIds + ids).distinct()
-    SeriesAdmin.save(sid, group.title, group.kind, eps, null) { ok, err ->
-        MainScope().launch {
-            if (ok) {
-                SeriesRepository.upsertLocal(group.copy(episodeIds = eps))
-                GroupSelection.cancel()
-                SeriesAdmin.refreshLater()
-                QualityAdmin.toast(context, "Added to " + group.title)
-            } else {
-                QualityAdmin.toast(context, err ?: "Failed to save.")
-            }
-        }
-    }
+/** Opens the Arrange page for these new videos. Nothing is added to the group before Done. */
+internal fun addToGroup(sid: String, ids: List<Long>) {
+    ArrangeRequest.pending = sid to ids
 }
 
 /**
@@ -123,7 +74,7 @@ internal fun AddToGroupFlow(ids: List<Long>, hasQuality: Boolean, onDismiss: () 
                     items(series, key = { it.id }) { g ->
                         TextButton(onClick = {
                             if (hasQuality) {
-                                addToGroup(context, g.id, ids)
+                                addToGroup(g.id, ids)
                                 onDismiss()
                             } else {
                                 sid = g.id
@@ -267,7 +218,7 @@ private fun saveNewEpisodes(context: Context, sid: String, ids: List<Long>, vari
         val chunks = variants.chunked(20)
         fun send(index: Int) {
             if (index == chunks.size) {
-                addToGroup(context, sid, ids)
+                addToGroup(sid, ids)
                 return
             }
             val list = JSONArray()
@@ -297,6 +248,17 @@ fun AdminGroupCardActions(series: SeriesGroup) {
     val context = LocalContext.current
     var adding by remember { mutableStateOf(false) }
     var seasons by remember { mutableStateOf(false) }
+    var arranging by remember { mutableStateOf<List<Long>?>(null) }
+    val picked = arranging
+    if (picked != null) {
+        ArrangeDialog(
+            sid = series.id,
+            current = series.episodeIds,
+            added = picked,
+            onSaved = { arranging = null },
+            onDismiss = { arranging = null }
+        )
+    }
     if (seasons) SeasonsDialog(series = series, onDismiss = { seasons = false })
     Row {
         TextButton(onClick = { seasons = true }) { Text("Seasons") }
@@ -308,7 +270,7 @@ fun AdminGroupCardActions(series: SeriesGroup) {
             current = series.episodeIds,
             onAdd = { new ->
                 adding = false
-                addToGroup(context.applicationContext, series.id, new)
+                arranging = new
             },
             onDismiss = { adding = false }
         )
