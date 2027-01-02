@@ -1,5 +1,7 @@
 package com.tgmedia.app.ui.components
 
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.staticCompositionLocalOf
 import android.provider.Settings
 import androidx.compose.animation.core.Spring
@@ -180,7 +182,7 @@ fun SegmentedControl(
                 Text(
                     text = label,
                     color = if (selected) look.onAccent else look.textSecondary,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                 )
             }
@@ -230,7 +232,7 @@ fun SwitchRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(title, color = look.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             if (subtitle != null) {
                 Text(subtitle, color = look.textSecondary, fontSize = 12.sp)
             }
@@ -276,7 +278,7 @@ fun RadioOption(
             )
         }
         Spacer(Modifier.width(12.dp))
-        Text(label, color = look.text, fontSize = 15.sp)
+        Text(label, color = look.text, fontSize = 14.sp)
     }
 }
 
@@ -394,6 +396,39 @@ fun RainbowDot(selected: Boolean, onClick: () -> Unit) {
                     .clip(CircleShape)
                     .background(brush = rainbow)
             )
+        }
+    }
+}
+
+/** What a page shows when it has nothing to list, or something went wrong. */
+@Composable
+fun EmptyState(
+    icon: ImageVector,
+    message: String,
+    modifier: Modifier = Modifier,
+    action: String? = null,
+    onAction: () -> Unit = {}
+) {
+    val look = LocalAppLook.current
+    Column(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(icon, contentDescription = null, tint = look.textSecondary, modifier = Modifier.size(48.dp))
+        Spacer(Modifier.height(12.dp))
+        Text(message, color = look.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
+        if (action != null) {
+            Spacer(Modifier.height(16.dp))
+            Box(
+                modifier = Modifier
+                    .plainClickable(onClick = onAction)
+                    .clip(CircleShape)
+                    .background(look.accent)
+                    .glassGloss(999.dp)
+                    .padding(horizontal = 24.dp, vertical = 10.dp)
+            ) {
+                Text(action, color = look.onAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
