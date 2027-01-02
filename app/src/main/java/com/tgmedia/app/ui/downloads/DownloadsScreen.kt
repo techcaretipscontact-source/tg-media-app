@@ -556,7 +556,7 @@ private fun DoneCard(
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        SavedThumb(first)
+        SavedThumb(first, large = true)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
