@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.watch
 
+import com.tgmedia.app.ui.components.ambientGlow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.tgmedia.app.ui.nameLines
@@ -173,7 +174,7 @@ fun DownloadSheet(
     // null means All Seasons.
     var pickedSeason by remember(episodeIds) { mutableStateOf<Int?>(null) }
 
-    Column(modifier = modifier.background(look.bg)) {
+    Column(modifier = modifier.background(look.bg).ambientGlow(look)) {
         val loaded = episodes
         if (loaded == null) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
