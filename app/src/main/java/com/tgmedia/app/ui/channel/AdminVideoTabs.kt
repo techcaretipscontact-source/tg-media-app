@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.tgmedia.app.config.AdminDeleteButton
 import com.tgmedia.app.config.AdminEditAction
 import com.tgmedia.app.config.AdminGroupCardActions
 import com.tgmedia.app.config.AdminQualityButton
@@ -34,6 +35,7 @@ import com.tgmedia.app.series.GroupSelection
 import com.tgmedia.app.series.QualityStore
 import com.tgmedia.app.series.QualityVariant
 import com.tgmedia.app.series.SeriesGroup
+import com.tgmedia.app.series.SeriesRepository
 import com.tgmedia.app.telegram.ChannelRepository
 import com.tgmedia.app.telegram.MediaItem
 import com.tgmedia.app.ui.components.SegmentedControl
@@ -44,11 +46,11 @@ import com.tgmedia.app.ui.nameLines
 import com.tgmedia.app.ui.series.SeriesCard
 import com.tgmedia.app.ui.theme.LocalAppLook
 
-/** The three tabs under the search box of the admin's video page. */
+/** The four tabs under the search box of the admin's video page. */
 @Composable
 internal fun AdminTabBar(selected: Int) {
     SegmentedControl(
-        options = listOf("All videos", "Quality", "Group"),
+        options = listOf("All videos", "Quality", "Group", "Deleted"),
         selectedIndex = selected,
         onSelect = { GroupSelection.showTab(it) },
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
@@ -59,9 +61,10 @@ internal fun AdminTabBar(selected: Int) {
 @Composable
 internal fun QualityTab(query: String, series: List<SeriesGroup>, onPlayVideo: (fileId: Int) -> Unit) {
     val sets = QualityStore.sets
-    val mains = remember(sets, series) {
+    val hidden by SeriesRepository.hidden.collectAsState()
+    val mains = remember(sets, series, hidden) {
         val grouped = series.flatMap { it.episodeIds }.toHashSet()
-        sets.keys.filter { it !in grouped }.sortedDescending()
+        sets.keys.filter { it !in grouped && it !in hidden }.sortedDescending()
     }
     // Fetched by id, so old videos show without scrolling through the channel.
     var items by remember { mutableStateOf<Map<Long, MediaItem>>(emptyMap()) }
@@ -147,6 +150,7 @@ private fun QualityCard(
                         AdminQualityButton(id)
                         AdminEditAction(messageId = id, currentTitle = title)
                     }
+                    AdminDeleteButton(id)
                 }
             }
         }
