@@ -340,6 +340,7 @@ fun StreamingPlayerScreen(
                 true
             )
             setHandleAudioBecomingNoisy(true)
+            AudioChoice.apply(context, this)
             addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
                     isBuffering = state == Player.STATE_BUFFERING
@@ -936,6 +937,7 @@ fun StreamingPlayerScreen(
                                 }
                                 Spacer(Modifier.height(4.dp))
                             }
+                            AudioSection(exoPlayer)
                             Text("Speed", color = Color.White, style = MaterialTheme.typography.titleSmall)
                             Spacer(Modifier.height(4.dp))
                             Column {
