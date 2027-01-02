@@ -1,5 +1,8 @@
 package com.tgmedia.app.player
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import android.content.Context
 import android.content.SharedPreferences
 
@@ -16,6 +19,9 @@ import android.content.SharedPreferences
 object PlaybackPositionStore {
     private const val PREFS = "playback_positions"
     private lateinit var prefs: SharedPreferences
+
+    // Goes up on every change, so a list that shows progress redraws while a video plays.
+    private var version by mutableStateOf(0)
 
     fun init(context: Context) {
         if (!::prefs.isInitialized) {
@@ -41,12 +47,35 @@ object PlaybackPositionStore {
         } else {
             e.putLong(key, positionMs)
         }
+        if (durationMs > 0) e.putLong("dur_$key", durationMs)
+        // "Watched" stays, even when the video is played again later.
+        if (nearEnd) e.putBoolean("done_$key", true)
         e.apply()
+        version++
+    }
+
+    /** The video was played to its end. */
+    fun markDone(messageId: Long, fileId: Int) {
+        if (!::prefs.isInitialized) return
+        prefs.edit().putBoolean("done_" + keyFor(messageId, fileId), true).apply()
+        version++
+    }
+
+    /** How much was watched, 0 to 1. Exactly 1 only for a video watched to the end. */
+    fun watched(messageId: Long, durationSec: Int): Float {
+        version // read so that Compose follows changes
+        if (!::prefs.isInitialized) return 0f
+        val key = keyFor(messageId, 0)
+        if (prefs.getBoolean("done_$key", false)) return 1f
+        val duration = if (durationSec > 0) durationSec * 1000L else prefs.getLong("dur_$key", 0L)
+        if (duration <= 0L) return 0f
+        return (prefs.getLong(key, 0L).toFloat() / duration).coerceIn(0f, 0.97f)
     }
 
     /** Phase 3: wipes every remembered resume position, used on logout. */
     fun clearAll() {
         if (!::prefs.isInitialized) return
         prefs.edit().clear().apply()
+        version++
     }
 }
