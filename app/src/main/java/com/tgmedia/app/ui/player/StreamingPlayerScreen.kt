@@ -1035,10 +1035,10 @@ fun StreamingPlayerScreen(
                 modifier = Modifier.weight(1f).height(MINI_HEIGHT).tapOrHold(onExpand, onFloat).padding(horizontal = 10.dp),
                 verticalArrangement = Arrangement.Center
             ) {
-                Text(title, color = look.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, color = look.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = if (playerError != null) "Playback error. Tap to open." else groupTitle
                 if (!sub.isNullOrBlank()) {
-                    Text(sub, color = look.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(sub, color = look.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             IconButton(onClick = {
@@ -1090,7 +1090,7 @@ fun StreamingPlayerScreen(
                                 Text(
                                     text = groupTitle,
                                     color = look.text,
-                                    fontSize = 20.sp,
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = nameLines(2),
                                     overflow = TextOverflow.Ellipsis,
@@ -1280,7 +1280,7 @@ private fun EpisodeChip(label: String, selected: Boolean, modifier: Modifier = M
         Text(
             text = label,
             color = if (selected) look.onAccent else look.text,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
         )
     }
