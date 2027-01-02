@@ -415,6 +415,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                     is Screen.Downloads -> DownloadsScreen(
                                         onOpenGroup = { key -> screen = Screen.DownloadedGroup(key) },
+                                        onBrowse = { screen = Screen.Home },
                                         modifier = bottom
                                     )
                                     is Screen.DownloadedGroup -> DownloadedGroupScreen(
