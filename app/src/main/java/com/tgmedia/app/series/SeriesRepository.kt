@@ -112,13 +112,30 @@ object SeriesRepository {
     private val _heroes = MutableStateFlow<Map<String, Int>>(emptyMap())
     val heroes: StateFlow<Map<String, Int>> = _heroes.asStateFlow()
 
-    /** Repeat uploads the admin set aside. They stay in the channel but are not listed. */
+    /** Videos the admin deleted or set aside as repeats. None of them are listed. */
     private val _hidden = MutableStateFlow<Set<Long>>(emptySet())
     val hidden: StateFlow<Set<Long>> = _hidden.asStateFlow()
+
+    /** The hidden videos that were also removed from the channel for good. */
+    private val _purged = MutableStateFlow<Set<Long>>(emptySet())
+    val purged: StateFlow<Set<Long>> = _purged.asStateFlow()
 
     fun hideLocal(ids: List<Long>) {
         _hidden.value = _hidden.value + ids
     }
+
+    fun restoreLocal(ids: List<Long>) {
+        _hidden.value = _hidden.value - ids.toSet()
+    }
+
+    fun purgeLocal(ids: List<Long>) {
+        _hidden.value = _hidden.value + ids
+        _purged.value = _purged.value + ids
+    }
+
+    private const val RESTORED = 0
+    private const val HIDDEN = 1
+    private const val PURGED = 2
 
     private class Acc {
         var seen = false
@@ -136,7 +153,8 @@ object SeriesRepository {
         val groups = LinkedHashMap<String, Acc>()
         var featured: List<String>? = null
         var latest: List<Long>? = null
-        val hidden = HashSet<Long>()
+        // The newest word on each video: restored, hidden or purged.
+        val hidden = HashMap<Long, Int>()
         val badges = HashMap<Long, EpisodeBadge?>()
         val qualities = HashMap<Long, List<QualityVariant>>()
         // 0 means the photo was removed.
@@ -217,7 +235,11 @@ object SeriesRepository {
             }
         }
         _series.value = result
-        _hidden.value = if (complete) c.hidden else _hidden.value + c.hidden
+        val hiddenNow = c.hidden.filterValues { it != RESTORED }.keys
+        val purgedNow = c.hidden.filterValues { it == PURGED }.keys
+        // A half load must not bring back what is already hidden.
+        _hidden.value = if (complete) hiddenNow.toSet() else _hidden.value + hiddenNow
+        _purged.value = if (complete) purgedNow.toSet() else _purged.value + purgedNow
         _home.value = HomeConfig(c.featured, c.latest?.map { QualityStore.mainOf(it) }?.distinct())
         val map = HashMap<Long, EpisodeBadge>()
         for ((id, badge) in c.badges) {
@@ -301,9 +323,18 @@ object SeriesRepository {
                 return
             }
 
-            if (type == "hidden" && content is TdApi.MessageText) {
+            val mark = when (type) {
+                "unhidden" -> RESTORED
+                "hidden" -> HIDDEN
+                "purged" -> PURGED
+                else -> null
+            }
+            if (mark != null && content is TdApi.MessageText) {
                 val list = obj.getJSONArray("ids")
-                for (i in 0 until list.length()) c.hidden.add(list.getLong(i))
+                for (i in 0 until list.length()) {
+                    val hiddenId = list.getLong(i)
+                    if (!c.hidden.containsKey(hiddenId)) c.hidden[hiddenId] = mark
+                }
                 return
             }
 
