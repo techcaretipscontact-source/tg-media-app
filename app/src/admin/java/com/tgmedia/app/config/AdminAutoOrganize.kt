@@ -11,11 +11,32 @@ import kotlinx.coroutines.delay
 import org.drinkless.tdlib.TdApi
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
+import kotlin.math.abs
+import kotlin.math.ln
 
 private const val DEFAULT_MAIN = 720
 private const val MOVIE_SUFFIX = " (Movie)"
 
-internal class Video(val id: Long, val caption: String, val height: Int, val parsed: ParsedCaption?)
+internal class Video(
+    val id: Long,
+    val caption: String,
+    val height: Int,
+    val parsed: ParsedCaption?,
+    val size: Long = 0L,
+    val fileName: String = ""
+) {
+    /** The text shown when the numbers could not be read. */
+    val title: String get() = caption.replace('\n', ' ').ifBlank { fileName }.ifBlank { "(no name)" }.take(60)
+}
+
+/** Reads the caption first. What it does not say is taken from the file name. */
+private fun read(caption: String, fileName: String): ParsedCaption? {
+    val text = CaptionParser.parse(caption)
+    val file = CaptionParser.parse(fileName.substringBeforeLast('.').replace('_', ' '))
+    if (text == null) return file
+    if (file == null) return text
+    return text.copy(show = text.show.ifEmpty { file.show }, quality = text.quality ?: file.quality)
+}
 
 /** Null when a page could not be read, so that a half list is never used. */
 internal suspend fun loadAllVideos(onCount: (Int) -> Unit): List<Video>? {
@@ -34,7 +55,10 @@ internal suspend fun loadAllVideos(onCount: (Int) -> Unit): List<Video>? {
             val content = m.content as? TdApi.MessageVideo ?: continue
             val caption = content.caption?.text ?: ""
             val video = content.video ?: continue
-            out.add(Video(m.id, caption, sideOf(video.width, video.height), CaptionParser.parse(caption)))
+            val file = video.video
+            val size = file.size.toLong().takeIf { it > 0 } ?: file.expectedSize.toLong()
+            val name = video.fileName ?: ""
+            out.add(Video(m.id, caption, sideOf(video.width, video.height), read(caption, name), size, name))
         }
         onCount(out.size)
         from = result.nextFromMessageId
@@ -49,6 +73,66 @@ private fun sideOf(width: Int, height: Int): Int {
     val long = maxOf(width, height)
     val tiers = listOf(2160 to 3840, 1440 to 2560, 1080 to 1920, 720 to 1280, 480 to 854, 360 to 640, 240 to 426, 144 to 256)
     return tiers.firstOrNull { (s, l) -> short >= s * 0.92 || long >= l * 0.92 }?.first ?: short
+}
+
+private val LADDER = listOf(480, 720, 1080, 2160)
+private val EXTRA_TIERS = listOf(360, 1440, 240, 144)
+
+/**
+ * Adds [posts] to one episode's [list] and returns the duplicates. A quality written in the
+ * caption or file name is kept. The others get the free qualities in the order of file size,
+ * as close to the real resolution as possible, so that no quality appears twice.
+ */
+internal fun addQualities(list: ArrayList<DraftQuality>, posts: List<Video>, sizes: Map<Long, Long>): List<Long> {
+    val duplicates = ArrayList<Long>()
+    // Of two alike, the one with more than one audio wins, then the newest.
+    val ranked = posts.sortedWith(compareBy<Video>({ it.parsed?.multiAudio != true }, { -it.id }))
+    for (post in ranked.filter { it.parsed?.quality != null }) {
+        val q = qualityOf(post)
+        if (list.any { it.height == q.height }) duplicates.add(post.id) else list.add(q)
+    }
+    val seen = list.mapNotNull { sizes[it.id] }.filter { it > 0 }.toHashSet()
+    val unknown = ArrayList<Video>()
+    for (post in ranked.filter { it.parsed?.quality == null }) {
+        if (post.size > 0 && !seen.add(post.size)) duplicates.add(post.id) else unknown.add(post)
+    }
+    if (unknown.isEmpty()) return duplicates
+    unknown.sortBy { it.size }
+
+    val taken = list.map { it.height }.toHashSet()
+    val tiers = ArrayList(LADDER)
+    for (extra in EXTRA_TIERS) {
+        if (tiers.count { it !in taken } >= unknown.size && tiers.size >= list.size + unknown.size) break
+        tiers.add(extra)
+    }
+    val free = tiers.filter { it !in taken }.sorted()
+    val anchors = list.mapNotNull { q -> sizes[q.id]?.let { it to q.height } }
+
+    fun cost(v: Video, tier: Int): Double {
+        val wrongOrder = anchors.count { (size, height) ->
+            (v.size < size && tier > height) || (v.size > size && tier < height)
+        }
+        return wrongOrder * 100 + abs(ln(tier.toDouble() / v.height.coerceAtLeast(1)))
+    }
+
+    val count = minOf(unknown.size, free.size)
+    var best = emptyList<Int>()
+    var bestCost = Double.MAX_VALUE
+    fun pick(from: Int, chosen: List<Int>, total: Double) {
+        if (chosen.size == count) {
+            if (total < bestCost) {
+                bestCost = total
+                best = chosen
+            }
+            return
+        }
+        for (i in from..free.size - (count - chosen.size)) {
+            pick(i + 1, chosen + free[i], total + cost(unknown[chosen.size], free[i]))
+        }
+    }
+    pick(0, emptyList(), 0.0)
+    best.forEachIndexed { i, tier -> list.add(DraftQuality(unknown[i].id, tier.toString() + "p", tier)) }
+    return duplicates
 }
 
 private val SMALL_WORDS = setOf("a", "an", "the", "i", "my")
@@ -177,6 +261,7 @@ internal fun buildDraft(videos: List<Video>, aliases: Map<String, String> = empt
     }
 
     var stamp = System.currentTimeMillis()
+    val sizes = videos.associate { it.id to it.size }
     for ((key, posts) in byEpisode) {
         val suffix = if (key.movie && key.fanDub) MOVIE_SUFFIX else ""
         var index = groups.indexOfFirst { same(it.name, key.name + suffix) && it.kind == key.kind }
@@ -184,11 +269,7 @@ internal fun buildDraft(videos: List<Video>, aliases: Map<String, String> = empt
             (key.movie || it.episode != null) && it.season == key.season && it.episode == key.episode
         }
         val list = ArrayList(before?.qualities.orEmpty())
-        // Of two with the same quality, the one with more than one audio wins, then the newest.
-        for (post in posts.sortedWith(compareBy<Video>({ it.parsed?.multiAudio != true }, { -it.id }))) {
-            val q = qualityOf(post)
-            if (list.any { it.height == q.height }) duplicates++ else list.add(q)
-        }
+        duplicates += addQualities(list, posts, sizes).size
         if (list.size == before?.qualities?.size) continue
         val main = before?.main
             ?: (list.firstOrNull { it.height == DEFAULT_MAIN } ?: list.maxByOrNull { it.height })?.id
@@ -213,7 +294,7 @@ internal fun buildDraft(videos: List<Video>, aliases: Map<String, String> = empt
     if (unread.isNotEmpty()) {
         report.append("\nCaption not understood: ").append(unread.size)
         unread.take(5).forEach {
-            report.append("\n  - ").append(it.caption.replace('\n', ' ').take(60).ifBlank { "(no caption)" })
+            report.append("\n  - ").append(it.title)
         }
     }
     return Draft(groups, report.toString())
