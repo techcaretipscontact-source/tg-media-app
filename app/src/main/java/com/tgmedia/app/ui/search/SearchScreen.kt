@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.search
 
+import com.tgmedia.app.ui.components.EmptyState
 import com.tgmedia.app.ui.components.glassGloss
 import com.tgmedia.app.ui.components.glassChip
 import androidx.compose.ui.text.input.TextFieldValue
@@ -221,21 +222,21 @@ fun SearchScreen(
 
         if (done != null) {
             // Results page.
-            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 FILTERS.forEach { name ->
                     val on = name == filter
-                    Box(
+                    Text(
+                        name,
+                        color = look.text.copy(alpha = if (on) 1f else 0.7f),
+                        fontSize = 16.sp,
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
                         modifier = Modifier
-                            .padding(end = 8.dp)
-                            .then(
-                                if (on) Modifier.background(look.accent, RoundedCornerShape(999.dp)).glassGloss(999.dp)
-                                else Modifier.glassChip(999.dp, look.text.copy(alpha = 0.08f))
-                            )
                             .clickable { filter = name }
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                    ) {
-                        Text(name, color = if (on) look.onAccent else look.text, fontSize = 13.sp)
-                    }
+                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                    )
                 }
             }
             val kind = when (filter) {
@@ -246,7 +247,7 @@ fun SearchScreen(
             }
             val results = series.filter { (kind == null || it.kind == kind) && matches(it.title, words) }
             if (results.isEmpty()) {
-                Text("No results", color = look.textSecondary, fontSize = 14.sp)
+                EmptyState(icon = Icons.Filled.Search, message = "No results. Try another name.")
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().rubberBand(),
@@ -276,7 +277,7 @@ fun SearchScreen(
                         Text(
                             highlighted(name, words, look.accent),
                             color = look.text,
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             maxLines = nameLines(2),
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).padding(vertical = 14.dp)
@@ -298,7 +299,7 @@ fun SearchScreen(
                     }
                 }
                 if (names.isEmpty()) {
-                    item(key = "none") { Text("No results", color = look.textSecondary, fontSize = 14.sp) }
+                    item(key = "none") { EmptyState(icon = Icons.Filled.Search, message = "No results. Try another name.") }
                 }
             }
         } else {
@@ -311,7 +312,7 @@ fun SearchScreen(
                 if (history.isNotEmpty()) {
                     item(key = "historyTitle") {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Recent searches", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            Text("Recent searches", color = look.text, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             TextButton(onClick = {
                                 history = emptyList()
                                 SearchHistory.write(context, history)
@@ -329,7 +330,7 @@ fun SearchScreen(
                 }
                 if (series.isNotEmpty()) {
                     item(key = "newTitle") {
-                        Text("New", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("New", color = look.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     }
                     items(series.take(9).chunked(3), key = { "n_" + it.first().id }) { row ->
                         PosterLine(row, words) { onOpenSeries(it) }
