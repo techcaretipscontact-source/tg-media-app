@@ -1,5 +1,12 @@
 package com.tgmedia.app.ui.downloads
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Column
 import com.tgmedia.app.ui.theme.LocalAppLook
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
@@ -26,7 +33,7 @@ import com.tgmedia.app.ui.components.TelegramImageLoader
 
 /** The picture of one saved episode, read only from that episode's own file. */
 @Composable
-fun SavedThumb(entry: DownloadEntry?) {
+fun SavedThumb(entry: DownloadEntry?, watched: Float? = null) {
     val path = entry?.let { DownloadThumbs.ownPath(it) }
     var bitmap by remember(path) { mutableStateOf(path?.let { TelegramImageLoader.cached(it) }) }
     LaunchedEffect(path) {
@@ -34,19 +41,36 @@ fun SavedThumb(entry: DownloadEntry?) {
             bitmap = TelegramImageLoader.decodeLocalFile(path, 240)?.also { TelegramImageLoader.cachePut(path, it) }
         }
     }
-    Box(
-        modifier = Modifier
-            .size(width = 64.dp, height = 48.dp)
-            .clip(RoundedCornerShape(LocalAppLook.current.scaled(8.dp)))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-    ) {
-        bitmap?.let {
-            Image(
-                bitmap = it.asImageBitmap(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+    val look = LocalAppLook.current
+    // The watch list has smaller corners, so the line under the picture reads clearly.
+    val corner = if (watched == null) 8.dp else 4.dp
+    Column {
+        Box(
+            modifier = Modifier
+                .size(width = 64.dp, height = 48.dp)
+                .alpha(if (watched == 1f) 0.65f else 1f)
+                .clip(RoundedCornerShape(look.scaled(corner)))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            bitmap?.let {
+                Image(
+                    bitmap = it.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+        if (watched != null) {
+            Spacer(Modifier.height(4.dp))
+            // The empty track shows only once the video has been started.
+            Box(
+                modifier = Modifier
+                    .size(width = 64.dp, height = 3.dp)
+                    .background(if (watched > 0f) look.text.copy(alpha = 0.18f) else Color.Transparent)
+            ) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(watched).background(look.accent))
+            }
         }
     }
 }
