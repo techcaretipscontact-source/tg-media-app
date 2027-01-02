@@ -14,6 +14,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -255,6 +256,24 @@ fun SectionTitle(text: String) {
     )
 }
 
+/** A section title with "View All >" on its right. */
+@Composable
+fun SectionHeader(text: String, onViewAll: () -> Unit) {
+    val look = LocalAppLook.current
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(modifier = Modifier.weight(1f)) { SectionTitle(text) }
+        Text(
+            "View All >",
+            color = look.textSecondary,
+            fontSize = 13.sp,
+            modifier = Modifier
+                .padding(top = 12.dp)
+                .pressable(onClick = onViewAll)
+                .padding(horizontal = 20.dp, vertical = 10.dp)
+        )
+    }
+}
+
 /** Swipeable glass cards. The one that is most in view becomes the hero. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -444,15 +463,30 @@ fun PosterRow(groups: List<SeriesGroup>, onClick: (SeriesGroup) -> Unit) {
     }
 }
 
+/** One line of the three column grid. */
 @Composable
-private fun PosterCard(group: SeriesGroup, onClick: () -> Unit) {
+fun PosterGridRow(groups: List<SeriesGroup>, onClick: (SeriesGroup) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        groups.forEach { group ->
+            PosterCard(group, Modifier.weight(1f)) { onClick(group) }
+        }
+        // Keeps the cards of a short last line the same width as the others.
+        repeat(3 - groups.size) { Spacer(Modifier.weight(1f)) }
+    }
+}
+
+@Composable
+private fun PosterCard(group: SeriesGroup, modifier: Modifier = Modifier.width(104.dp), onClick: () -> Unit) {
     val look = LocalAppLook.current
     val cover = rememberCover(group)
-    Column(modifier = Modifier.width(104.dp).pressableTile(onClick = onClick)) {
+    Column(modifier = modifier.pressableTile(onClick = onClick)) {
         PosterImage(
             miniThumbnail = cover.mini,
             fileId = cover.fileId,
-            modifier = Modifier.size(width = 104.dp, height = 146.dp),
+            modifier = Modifier.fillMaxWidth().aspectRatio(104f / 146f),
             targetPx = 400,
             corner = LocalAppLook.current.scaled(14.dp)
         )
