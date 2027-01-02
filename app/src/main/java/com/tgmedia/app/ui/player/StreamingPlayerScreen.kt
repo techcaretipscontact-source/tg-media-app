@@ -1,5 +1,9 @@
 package com.tgmedia.app.ui.player
 
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -502,6 +506,8 @@ fun StreamingPlayerScreen(
             selectedSeason = episodeInfos.firstOrNull { it.mediaItem.messageId == current.messageId }?.season
         }
     }
+    // The "All" page: every episode number in a grid below the player.
+    var allOpen by remember { mutableStateOf(false) }
     val visibleChips = if (selectedSeason == null) episodeInfos else episodeInfos.filter { it.season == selectedSeason }
 
     // --- Suggestions: other groups of the same kind, current group excluded, hidden offline. ---
@@ -1042,6 +1048,15 @@ fun StreamingPlayerScreen(
 
         if (!minimized && !isFullscreen && panelSlot != null) {
             panelSlot(Modifier.fillMaxWidth().weight(1f))
+        } else if (!minimized && !isFullscreen && showGroupUi && allOpen) {
+            AllEpisodesPanel(
+                episodes = episodeInfos,
+                currentId = current.messageId,
+                onPlay = { playEpisode(it) },
+                onClose = { allOpen = false },
+                downloadSlot = downloadSlot,
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            )
         } else if (!minimized && !isFullscreen && showGroupUi) {
             LazyColumn(
                 state = groupListState,
@@ -1092,8 +1107,8 @@ fun StreamingPlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         item(key = "chip_all") {
-                            EpisodeChip(label = "All", selected = selectedSeason == null) {
-                                selectedSeason = null
+                            EpisodeChip(label = "All", selected = false) {
+                                allOpen = true
                             }
                         }
                         items(visibleChips, key = { it.mediaItem.messageId }) { info ->
@@ -1126,6 +1141,73 @@ fun StreamingPlayerScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Every episode number, season by season, scrolling up and down. Closed by X, "All" or Back. */
+@Composable
+private fun AllEpisodesPanel(
+    episodes: List<EpisodeChipInfo>,
+    currentId: Long,
+    onPlay: (Int) -> Unit,
+    onClose: () -> Unit,
+    downloadSlot: (@Composable () -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val look = LocalAppLook.current
+    BackHandler { onClose() }
+    // Episodes without a season number go last.
+    val bySeason = episodes.groupBy { it.season }.entries.sortedBy { it.key ?: Int.MAX_VALUE }
+
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            EpisodeChip(label = "All", selected = true, onClick = onClose)
+            IconButton(onClick = onClose) {
+                Icon(Icons.Filled.Close, contentDescription = "Close", tint = look.text)
+            }
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(88.dp),
+            modifier = Modifier.fillMaxWidth().weight(1f).rubberBand(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            bySeason.forEach { (season, list) ->
+                if (bySeason.size > 1) {
+                    item(key = "season_" + season, span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            text = season?.let { "Season " + it } ?: "Other",
+                            color = look.text,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                items(list, key = { it.mediaItem.messageId }) { info ->
+                    EpisodeChip(
+                        label = info.label,
+                        selected = info.mediaItem.messageId == currentId,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        onPlay(info.itemIndex)
+                    }
+                }
+            }
+        }
+        // Online only: offline there is no download slot.
+        downloadSlot?.let { slot ->
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                slot()
             }
         }
     }
@@ -1166,10 +1248,10 @@ private fun SeasonDropdown(seasons: List<Int>, selected: Int?, onSelect: (Int) -
 }
 
 @Composable
-private fun EpisodeChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun EpisodeChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val look = LocalAppLook.current
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .then(
                 if (selected) Modifier.background(look.accent).glassGloss(999.dp)
