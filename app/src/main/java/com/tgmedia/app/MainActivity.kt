@@ -392,6 +392,7 @@ class MainActivity : ComponentActivity() {
                                         onEditFeatured = { screen = Screen.EditFeatured },
                                         onEditLatest = { screen = Screen.EditLatest },
                                         topInset = topInset,
+                                        backEnabled = !fullPlayer,
                                         modifier = bottom
                                     )
                                     is Screen.Search -> SearchScreen(
