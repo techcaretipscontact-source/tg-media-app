@@ -1,5 +1,9 @@
 package com.tgmedia.app.ui.player
 
+import android.os.Build
+import com.tgmedia.app.ui.components.liquidGlass
+import com.tgmedia.app.ui.components.liquidGlassActive
+import com.tgmedia.app.ui.components.LocalLiquidBackdrop
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -528,6 +532,8 @@ fun StreamingPlayerScreen(
     val dragScope = rememberCoroutineScope()
     val groupListState = rememberLazyListState()
     val look = LocalAppLook.current
+    // Set only while the mini player can show the real lens.
+    val miniLens = if (minimized && !floating && liquidGlassActive()) LocalLiquidBackdrop.current else null
     val latestOnMinimize by rememberUpdatedState(onMinimize)
     val latestOnClose by rememberUpdatedState(onClose)
     val latestOnExpand by rememberUpdatedState(onExpand)
@@ -580,14 +586,22 @@ fun StreamingPlayerScreen(
                 }
             }
             .graphicsLayer { translationY = dragY.value }
-            // Glass rim on the mini player.
+            // Mini player: the real lens where the phone can run it, otherwise a glass rim.
             .then(
-                if (minimized && !floating && !look.solid) Modifier.glassSurface(LocalAppLook.current.scaled(14.dp), elevated = true) else Modifier
+                if (miniLens != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    Modifier.liquidGlass(miniLens, LocalAppLook.current.scaled(14.dp))
+                } else if (minimized && !floating && !look.solid) {
+                    Modifier.glassSurface(LocalAppLook.current.scaled(14.dp), elevated = true)
+                } else Modifier
             )
             .background(
                 when {
                     floating -> Color.Black
-                    minimized -> if (look.solid) look.solidCard else look.solidCard.copy(alpha = 0.90f)
+                    minimized -> when {
+                        miniLens != null -> Color.Transparent
+                        look.solid -> look.solidCard
+                        else -> look.solidCard.copy(alpha = 0.90f)
+                    }
                     showGroupUi || offline -> look.bg
                     else -> Color.Black
                 }
