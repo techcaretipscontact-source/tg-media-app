@@ -114,14 +114,14 @@ fun MeScreen(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(initial, color = look.onAccent, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(initial, color = look.onAccent, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = userName?.ifBlank { "Account" } ?: "Account",
                         color = look.text,
-                        fontSize = 17.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -138,7 +138,7 @@ fun MeScreen(
                         .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Log out", color = look.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Log out", color = look.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
