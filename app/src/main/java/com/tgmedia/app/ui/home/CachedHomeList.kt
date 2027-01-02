@@ -59,11 +59,11 @@ fun CachedHomeList(
                             .padding(start = 24.dp, end = 24.dp, bottom = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(hero.subtitle, color = look.textSecondary, fontSize = 13.sp)
+                        Text(hero.subtitle, color = look.textSecondary, fontSize = 14.sp)
                         Text(
                             hero.title,
                             color = look.text,
-                            fontSize = 26.sp,
+                            fontSize = 24.sp,
                             fontWeight = FontWeight.Bold,
                             textAlign = TextAlign.Center,
                             maxLines = 2,
@@ -91,7 +91,7 @@ fun CachedHomeList(
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 CardTitle(c.title, 14)
-                                Text(c.subtitle, color = look.textSecondary, fontSize = 11.sp, maxLines = 1)
+                                Text(c.subtitle, color = look.textSecondary, fontSize = 12.sp, maxLines = 1)
                             }
                         }
                     }
@@ -116,7 +116,7 @@ fun CachedHomeList(
                                 Text(
                                     c.badge,
                                     color = look.text,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
                                 )
                             }
@@ -125,7 +125,7 @@ fun CachedHomeList(
                                 Text(
                                     c.subtitle,
                                     color = look.textSecondary,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
