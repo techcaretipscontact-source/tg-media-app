@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.me
 
+import com.tgmedia.app.ui.components.LocalBarSpace
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.AlertDialog
 import com.tgmedia.app.ui.components.glassChip
@@ -145,6 +146,6 @@ fun MeScreen(
         Spacer(Modifier.height(12.dp))
         AdminToolsCard(onOpenVideos = onOpenAdminVideos, onOpenFinder = onOpenFinder)
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(24.dp + LocalBarSpace.current))
     }
 }
