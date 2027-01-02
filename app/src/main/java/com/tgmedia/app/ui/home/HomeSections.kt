@@ -197,13 +197,13 @@ fun HeroSection(group: SeriesGroup?, photos: Map<String, Int> = emptyMap()) {
                     Text(
                         groupSubtitle(g),
                         color = look.text.copy(alpha = 0.85f),
-                        fontSize = 13.sp
+                        fontSize = 14.sp
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
                         g.title,
                         color = look.text,
-                        fontSize = 26.sp,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
                         maxLines = nameLines(2),
@@ -251,7 +251,7 @@ fun CategoryRow(
                 Text(
                     text = name,
                     color = color.copy(alpha = if (isSelected) 1f else 0.7f),
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                     modifier = Modifier
                         .graphicsLayer {
@@ -313,7 +313,7 @@ fun SectionHeader(text: String, onViewAll: () -> Unit) {
         Text(
             "View All >",
             color = look.textSecondary,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             modifier = Modifier
                 .padding(top = 12.dp)
                 .pressable(onClick = onViewAll)
@@ -405,7 +405,7 @@ private fun FeaturedCard(
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(4.dp))
-            Text(groupSubtitle(group), color = look.textSecondary, fontSize = 11.sp, maxLines = 1)
+            Text(groupSubtitle(group), color = look.textSecondary, fontSize = 12.sp, maxLines = 1)
         }
         Spacer(Modifier.width(8.dp))
         Box(
@@ -475,7 +475,7 @@ private fun LatestCard(entry: LatestEntry, modifier: Modifier, onClick: () -> Un
                         .background(Color(0xFFE53935))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
-                    Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -483,7 +483,7 @@ private fun LatestCard(entry: LatestEntry, modifier: Modifier, onClick: () -> Un
             Text(
                 entry.group.title,
                 color = look.text,
-                fontSize = 13.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = nameLines(1),
                 overflow = TextOverflow.Ellipsis
@@ -491,7 +491,7 @@ private fun LatestCard(entry: LatestEntry, modifier: Modifier, onClick: () -> Un
             Text(
                 episodeTitle.ifBlank { "Episode " + (entry.index + 1) },
                 color = look.textSecondary,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 maxLines = nameLines(1),
                 overflow = TextOverflow.Ellipsis
             )
