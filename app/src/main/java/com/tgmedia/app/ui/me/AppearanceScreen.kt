@@ -1,5 +1,7 @@
 package com.tgmedia.app.ui.me
 
+import com.tgmedia.app.ui.components.LocalBarSpace
+import com.tgmedia.app.ui.components.glassSurface
 import android.os.Build
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
@@ -66,8 +68,6 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxSize()
-            .rubberBand()
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
     ) {
         Spacer(Modifier.height(8.dp))
@@ -86,7 +86,13 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         LivePreview()
         Spacer(Modifier.height(10.dp))
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .rubberBand()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             SettingCard {
                 Column {
                     Title("Quick style")
@@ -206,9 +212,8 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     Text("Reset to default", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 }
             }
+            Spacer(Modifier.height(24.dp + LocalBarSpace.current))
         }
-
-        Spacer(Modifier.height(24.dp))
     }
 
     if (showPicker) {
@@ -250,7 +255,7 @@ private fun Note(text: String) {
 @Composable
 private fun LivePreview() {
     val look = LocalAppLook.current
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(look.radius))
@@ -259,21 +264,43 @@ private fun LivePreview() {
                     listOf(look.accent.copy(alpha = 0.55f), look.bg, Color(0xFFC82B52).copy(alpha = 0.45f))
                 )
             )
-            .padding(18.dp)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         GlassCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Text("Live preview", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text("This card follows your settings.", color = look.textSecondary, fontSize = 12.sp)
-                Spacer(Modifier.height(10.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .background(look.accent)
                         .glassGloss(999.dp)
-                        .padding(horizontal = 18.dp, vertical = 8.dp)
+                        .padding(horizontal = 16.dp, vertical = 7.dp)
                 ) {
                     Text("Play", color = look.onAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        // A small copy of the tab bar.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .glassSurface(look.radius + 6.dp)
+                .padding(6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            listOf("Home", "Download", "Me").forEachIndexed { i, name ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(look.radius))
+                        .background(if (i == 0) look.accent.copy(alpha = 0.4f) else Color.Transparent)
+                        .padding(horizontal = 18.dp, vertical = 6.dp)
+                ) {
+                    Text(name, color = look.text, fontSize = 12.sp)
                 }
             }
         }
