@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.home
 
+import com.tgmedia.app.ui.components.EmptyState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.items
@@ -351,7 +352,7 @@ fun HomeScreen(
                                     Text(
                                         "No episodes chosen yet. Tap Edit to choose.",
                                         color = look.textSecondary,
-                                        fontSize = 13.sp,
+                                        fontSize = 14.sp,
                                         modifier = Modifier.padding(horizontal = 20.dp)
                                     )
                                 }
@@ -378,13 +379,7 @@ fun HomeScreen(
                     }
                     if ((gridGroups ?: series).isEmpty()) {
                         item(key = "empty") {
-                            Text(
-                                "Nothing here yet.",
-                                color = look.textSecondary,
-                                fontSize = 14.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth().padding(32.dp)
-                            )
+                            EmptyState(icon = Icons.Filled.Search, message = "Nothing here yet.")
                         }
                     }
                 }
@@ -466,17 +461,7 @@ private fun CenterBox(content: @Composable () -> Unit) {
 
 @Composable
 private fun MessageWithRetry(message: String, onRetry: () -> Unit) {
-    val look = LocalAppLook.current
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(message, color = look.text, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "Retry",
-            color = MaterialTheme.colorScheme.primary,
-            fontSize = 15.sp,
-            modifier = Modifier.pressable(onClick = onRetry).padding(horizontal = 16.dp, vertical = 10.dp)
-        )
-    }
+    EmptyState(icon = Icons.Filled.Refresh, message = message, action = "Retry", onAction = onRetry)
 }
 
 @Composable
@@ -539,7 +524,7 @@ private fun HomeTopBar(
         ) {
             Icon(Icons.Filled.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.85f))
             Spacer(Modifier.width(10.dp))
-            Text("Search", color = Color.White.copy(alpha = 0.85f), fontSize = 15.sp)
+            Text("Search", color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
         }
     }
 }
