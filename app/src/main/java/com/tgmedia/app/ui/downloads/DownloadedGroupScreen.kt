@@ -202,7 +202,7 @@ private fun EpisodeRow(
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        SavedThumb(entry, watched)
+        SavedThumb(entry, watched, large = true)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f).alpha(fade)) {
             Text(
