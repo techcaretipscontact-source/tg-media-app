@@ -163,7 +163,14 @@ private fun linkChanges(g: DraftGroup): Map<Long, List<QualityVariant>> {
  * Saves one group: quality links, numbers, titles and pictures, then the group itself. What is
  * already saved is not sent again, so after a failure Save simply continues.
  */
-internal suspend fun saveGroup(start: Draft, sid: String, update: (Draft) -> Unit, onStep: (String) -> Unit): String? {
+internal suspend fun saveGroup(
+    start: Draft,
+    sid: String,
+    update: (Draft) -> Unit,
+    onStep: (String) -> Unit,
+    // Only the quality links and episode numbers, without a main group.
+    linksOnly: Boolean = false
+): String? {
     var draft = start
     fun current(): DraftGroup = draft.group(sid)!!
     fun put(g: DraftGroup) {
@@ -208,6 +215,8 @@ internal suspend fun saveGroup(start: Draft, sid: String, update: (Draft) -> Uni
         chunk.forEach { SeriesRepository.setBadgeLocal(it.main, it.badge) }
         delay(GAP_MS)
     }
+
+    if (linksOnly) return null
 
     for (ep in first.episodes) {
         if (ep.title == null && ep.thumbPath == null && !ep.clearThumb) continue
@@ -270,7 +279,7 @@ internal suspend fun saveGroup(start: Draft, sid: String, update: (Draft) -> Uni
     return null
 }
 
-private suspend fun send(json: JSONObject): String? = suspendCoroutine { next ->
+internal suspend fun send(json: JSONObject): String? = suspendCoroutine { next ->
     SeriesAdmin.sendText(json.toString()) { ok, err ->
         next.resume(if (ok) null else err ?: "Failed to save.")
     }
