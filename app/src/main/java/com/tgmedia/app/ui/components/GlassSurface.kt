@@ -153,37 +153,25 @@ private fun DrawScope.drawGlass(look: AppLook, radiusPx: Float) {
         )
     }
 
-    // thin edge
-    insetStroke(SolidColor(edgeBase.copy(alpha = look.glassEdge)), 1.dp.toPx(), radiusPx)
-
-    // highlight on the upper edge
+    // The same rim as the lens on the tab bar: bright at the top left and bottom right,
+    // faint in between. Its width follows the Texture setting, and is thin with Liquid off.
+    val rimWidth = if (look.settings.liquid) (look.bezel * 0.18f).toPx() else 1.dp.toPx()
+    // White alone disappears on a white page.
+    if (look.isLight) {
+        insetStroke(SolidColor(edgeBase.copy(alpha = 0.10f)), 1.dp.toPx(), radiusPx)
+    }
     insetStroke(
-        Brush.verticalGradient(
-            colors = listOf(Color.White.copy(alpha = (0.55f * look.shine).coerceAtMost(1f)), clear),
-            startY = 0f,
-            endY = size.height * 0.2f
+        Brush.linearGradient(
+            0f to Color.White.copy(alpha = 0.45f),
+            0.3f to Color.White.copy(alpha = 0.10f),
+            0.7f to Color.White.copy(alpha = 0.10f),
+            1f to Color.White.copy(alpha = 0.45f),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height)
         ),
-        1.dp.toPx(),
+        rimWidth,
         radiusPx
     )
-
-    // thick, rounded liquid edge
-    if (look.settings.liquid) {
-        val darkAlpha = if (look.isLight) 0.10f else 0.25f
-        insetStroke(
-            Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.35f * look.shine),
-                    clear,
-                    Color.Black.copy(alpha = darkAlpha)
-                ),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height)
-            ),
-            2.dp.toPx(),
-            radiusPx
-        )
-    }
 }
 
 /** Small chips and pills: glass in Glass mode, the given flat colour in Solid mode. */
