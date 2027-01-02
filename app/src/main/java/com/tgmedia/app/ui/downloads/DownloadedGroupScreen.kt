@@ -1,5 +1,8 @@
 package com.tgmedia.app.ui.downloads
 
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
+import com.tgmedia.app.player.PlaybackPositionStore
 import com.tgmedia.app.ui.nameLines
 import com.tgmedia.app.config.ConfigRepository
 import com.tgmedia.app.downloads.displayName
@@ -186,6 +189,9 @@ private fun EpisodeRow(
     onClick: () -> Unit
 ) {
     val look = LocalAppLook.current
+    PlaybackPositionStore.init(LocalContext.current)
+    val watched = PlaybackPositionStore.watched(entry.videoId, entry.durationSec)
+    val fade = if (watched == 1f) 0.65f else 1f
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -196,9 +202,9 @@ private fun EpisodeRow(
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        SavedThumb(entry)
+        SavedThumb(entry, watched)
         Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).alpha(fade)) {
             Text(
                 name,
                 color = look.text,
