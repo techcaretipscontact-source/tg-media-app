@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.downloads
 
+import com.tgmedia.app.ui.components.LocalBarSpace
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material.icons.filled.Close
@@ -177,7 +178,7 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
 
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth().rubberBand(),
-            contentPadding = PaddingValues(bottom = 24.dp),
+            contentPadding = PaddingValues(bottom = 24.dp + LocalBarSpace.current),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item(key = "storage") {
