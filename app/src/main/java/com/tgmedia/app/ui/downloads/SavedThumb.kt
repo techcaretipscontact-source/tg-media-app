@@ -33,10 +33,10 @@ import com.tgmedia.app.ui.components.TelegramImageLoader
 
 /** The picture of one saved episode, read only from that episode's own file. */
 @Composable
-fun SavedThumb(entry: DownloadEntry?, watched: Float? = null, large: Boolean = false) {
-    // Large is used for saved groups and their episodes.
-    val width = if (large) 112.dp else 64.dp
-    val height = if (large) 63.dp else 48.dp
+fun SavedThumb(entry: DownloadEntry?, watched: Float? = null) {
+    // One size everywhere: downloading, saved groups and their episodes.
+    val width = 112.dp
+    val height = 63.dp
     val path = entry?.let { DownloadThumbs.ownPath(it) }
     var bitmap by remember(path) { mutableStateOf(path?.let { TelegramImageLoader.cached(it) }) }
     LaunchedEffect(path) {
