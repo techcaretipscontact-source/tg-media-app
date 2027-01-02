@@ -1,5 +1,7 @@
 package com.tgmedia.app.ui.downloads
 
+import com.tgmedia.app.ui.components.glassSurface
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import com.tgmedia.app.player.PlaybackPositionStore
@@ -198,7 +200,14 @@ private fun EpisodeRow(
             .pressableTile(onClick = onClick)
             .clip(RoundedCornerShape(look.radius))
             // A plain fill only, with no outline. A picked row is tinted.
-            .background(if (selected) look.accent.copy(alpha = 0.18f) else look.text.copy(alpha = 0.05f))
+            .then(if (look.solid) Modifier else Modifier.glassSurface(look.radius, elevated = false))
+            .background(
+                when {
+                    selected -> look.accent.copy(alpha = 0.18f)
+                    look.solid -> look.text.copy(alpha = 0.05f)
+                    else -> Color.Transparent
+                }
+            )
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
