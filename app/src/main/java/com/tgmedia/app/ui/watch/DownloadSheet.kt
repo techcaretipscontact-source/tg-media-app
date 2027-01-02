@@ -1,5 +1,7 @@
 package com.tgmedia.app.ui.watch
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import com.tgmedia.app.ui.nameLines
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.fillMaxSize
@@ -82,7 +84,9 @@ private data class EpisodeRow(
     val item: MediaItem,
     val label: String,
     val status: RowStatus,
-    val season: Int?
+    val season: Int?,
+    // The picked quality's label when this episode does not have it, otherwise null.
+    val missing: String?
 )
 
 /**
@@ -154,9 +158,9 @@ fun DownloadSheet(
     // Only which video is in which state, so download progress does not redraw this list.
     val states by remember {
         DownloadManager.entries
-            .map { list -> list.associate { it.videoId to it.state } }
+            .map { list -> list.associate { it.videoId to (it.state to it.quality) } }
             .distinctUntilChanged()
-    }.collectAsState(initial = DownloadManager.entries.value.associate { it.videoId to it.state })
+    }.collectAsState(initial = DownloadManager.entries.value.associate { it.videoId to (it.state to it.quality) })
     val badges by SeriesRepository.badges.collectAsState()
     // Keyed by messageId; only rows that are RowStatus.Selectable ever get an entry here.
     val selected = remember(episodeIds) { mutableStateMapOf<Long, Boolean>() }
@@ -223,20 +227,26 @@ fun DownloadSheet(
             val main = byId[id] ?: return@mapNotNull null
             // The picked quality, or the closest one this episode has.
             val options = QualityStore.sets[id].orEmpty().filter { byId[it.messageId]?.canBeSaved == true }
-            val variant = QualityStore.closest(options, current?.height ?: pickedHeight)
+            // The picked quality, else the next higher one, else the closest lower one.
+            val wantedHeight = current?.height ?: pickedHeight
+            val variant = options.filter { it.height >= wantedHeight }.minByOrNull { it.height }
+                ?: QualityStore.closest(options, wantedHeight)
             val item = variant?.let { byId[it.messageId] } ?: main
             val number = numberOf.getValue(id)
-            val existing = states[id]
+            val saved = states[id]
+            val existing = saved?.first
+            fun withQuality(text: String) = listOfNotNull(text, saved?.second).joinToString(" · ")
+            val missing = current?.takeIf { choices.size > 1 && variant?.height != it.height }?.label
             val status = when {
                 !item.canBeSaved -> RowStatus.NotSaveable("Not available to save")
-                existing == DownloadState.Done -> RowStatus.AlreadyHandled("Downloaded")
-                existing == DownloadState.Running -> RowStatus.AlreadyHandled("Downloading")
-                existing == DownloadState.Queued -> RowStatus.AlreadyHandled("Queued")
+                existing == DownloadState.Done -> RowStatus.AlreadyHandled(withQuality("Downloaded"))
+                existing == DownloadState.Running -> RowStatus.AlreadyHandled(withQuality("Downloading"))
+                existing == DownloadState.Queued -> RowStatus.AlreadyHandled(withQuality("Queued"))
                 else -> RowStatus.Selectable
             }
             val label = badges[id]?.label() ?: main.number?.label() ?: "EP $number"
             EpisodeRow(id = id, name = main.caption, quality = variant?.label, item = item, label = label, status = status,
-                season = badges[id]?.season ?: main.number?.season)
+                season = badges[id]?.season ?: main.number?.season, missing = missing)
         }
 
         val totalRange = rangeLabel(allNumbers)
@@ -251,6 +261,10 @@ fun DownloadSheet(
         val selectableRows = shownRows.filter { it.status == RowStatus.Selectable }
         val allSelected = selectableRows.isNotEmpty() &&
             selectableRows.all { selected[it.id] == true }
+
+        val warningOnAll = selectableRows.any { it.missing != null }
+        val warningSelected = selectedRows.any { it.missing != null }
+        val warning = warningColor()
 
         Column(modifier = Modifier.fillMaxSize()) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -339,14 +353,22 @@ fun DownloadSheet(
                         }
                     }
                 ) {
-                    Text(if (allSelected) "Deselect All" else "Select All")
+                    val name = if (allSelected) "Deselect All" else "Select All"
+                    if (warningOnAll) Text("⚠ " + name, color = warning, fontWeight = FontWeight.Bold)
+                    else Text(name)
                 }
 
                 val canDownload = selectedRows.isNotEmpty()
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (canDownload) look.accent else look.text.copy(alpha = 0.12f))
+                        .background(
+                            when {
+                                !canDownload -> look.text.copy(alpha = 0.12f)
+                                warningSelected -> warning
+                                else -> look.accent
+                            }
+                        )
                         .glassGloss(999.dp)
                         .clickable(enabled = canDownload) {
                             onDismiss()
@@ -378,8 +400,13 @@ fun DownloadSheet(
                         .padding(horizontal = 20.dp, vertical = 12.dp)
                 ) {
                     Text(
-                        text = if (canDownload) formatBytes(selectedSize) + " Download" else "Download",
-                        color = if (canDownload) look.onAccent else look.textSecondary,
+                        text = (if (warningSelected) "⚠ " else "") +
+                            if (canDownload) formatBytes(selectedSize) + " Download" else "Download",
+                        color = when {
+                            !canDownload -> look.textSecondary
+                            warningSelected -> onWarningColor()
+                            else -> look.onAccent
+                        },
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -387,6 +414,16 @@ fun DownloadSheet(
         }
     }
 }
+
+/** Orange that stays readable on Light, Dark and Amoled backgrounds. */
+@Composable
+private fun warningColor(): Color =
+    if (LocalAppLook.current.bg.luminance() > 0.5f) Color(0xFFC25100) else Color(0xFFFFB020)
+
+/** Text or tick drawn on top of [warningColor]. */
+@Composable
+private fun onWarningColor(): Color =
+    if (LocalAppLook.current.bg.luminance() > 0.5f) Color.White else Color(0xFF111111)
 
 @Composable
 private fun CloseButton(onClick: () -> Unit) {
@@ -414,13 +451,21 @@ private fun EpisodeRowView(row: EpisodeRow, checked: Boolean, onToggle: (Boolean
                 is RowStatus.AlreadyHandled -> status.label
                 RowStatus.Selectable -> listOfNotNull(row.quality, formatBytes(row.item.sizeBytes)).joinToString(" · ")
             }
-            Text(text = secondLine, color = look.textSecondary, style = MaterialTheme.typography.bodySmall)
+            val missing = row.missing.takeIf { status == RowStatus.Selectable }
+            Text(
+                text = if (missing != null) "⚠ $missing not available · $secondLine" else secondLine,
+                color = if (missing != null) warningColor() else look.textSecondary,
+                fontWeight = if (missing != null) FontWeight.Bold else null,
+                style = MaterialTheme.typography.bodySmall
+            )
         }
         when (status) {
             RowStatus.Selectable -> Checkbox(
                 checked = checked,
                 onCheckedChange = onToggle,
-                colors = CheckboxDefaults.colors(checkedColor = look.accent, checkmarkColor = look.onAccent)
+                colors = if (row.missing != null) CheckboxDefaults.colors(
+                    checkedColor = warningColor(), uncheckedColor = warningColor(), checkmarkColor = onWarningColor()
+                ) else CheckboxDefaults.colors(checkedColor = look.accent, checkmarkColor = look.onAccent)
             )
             is RowStatus.AlreadyHandled -> Icon(Icons.Filled.Check, contentDescription = status.label, tint = look.accent)
             is RowStatus.NotSaveable -> Unit
