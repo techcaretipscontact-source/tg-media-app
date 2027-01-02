@@ -112,6 +112,14 @@ object SeriesRepository {
     private val _heroes = MutableStateFlow<Map<String, Int>>(emptyMap())
     val heroes: StateFlow<Map<String, Int>> = _heroes.asStateFlow()
 
+    /** Repeat uploads the admin set aside. They stay in the channel but are not listed. */
+    private val _hidden = MutableStateFlow<Set<Long>>(emptySet())
+    val hidden: StateFlow<Set<Long>> = _hidden.asStateFlow()
+
+    fun hideLocal(ids: List<Long>) {
+        _hidden.value = _hidden.value + ids
+    }
+
     private class Acc {
         var seen = false
         var deleted = false
@@ -128,6 +136,7 @@ object SeriesRepository {
         val groups = LinkedHashMap<String, Acc>()
         var featured: List<String>? = null
         var latest: List<Long>? = null
+        val hidden = HashSet<Long>()
         val badges = HashMap<Long, EpisodeBadge?>()
         val qualities = HashMap<Long, List<QualityVariant>>()
         // 0 means the photo was removed.
@@ -208,6 +217,7 @@ object SeriesRepository {
             }
         }
         _series.value = result
+        _hidden.value = if (complete) c.hidden else _hidden.value + c.hidden
         _home.value = HomeConfig(c.featured, c.latest?.map { QualityStore.mainOf(it) }?.distinct())
         val map = HashMap<Long, EpisodeBadge>()
         for ((id, badge) in c.badges) {
@@ -288,6 +298,12 @@ object SeriesRepository {
                     }
                     c.latest = list
                 }
+                return
+            }
+
+            if (type == "hidden" && content is TdApi.MessageText) {
+                val list = obj.getJSONArray("ids")
+                for (i in 0 until list.length()) c.hidden.add(list.getLong(i))
                 return
             }
 
