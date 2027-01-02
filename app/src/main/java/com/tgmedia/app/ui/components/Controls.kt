@@ -1,5 +1,6 @@
 package com.tgmedia.app.ui.components
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import android.provider.Settings
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -122,6 +123,9 @@ fun ScreenTopBar(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modi
         )
     }
 }
+
+/** Room a page leaves at its end, for pages that scroll underneath the tab bar. */
+val LocalBarSpace = staticCompositionLocalOf { 0.dp }
 
 /** Card with the standard inner padding used by the settings screens. */
 @Composable
