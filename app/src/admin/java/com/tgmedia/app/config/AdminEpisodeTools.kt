@@ -139,7 +139,8 @@ internal fun AddEpisodesDialog(current: List<Long>, onAdd: (List<Long>) -> Unit,
             }
         },
         confirmButton = {
-            TextButton(onClick = { onAdd(picked) }, enabled = picked.isNotEmpty()) { Text("Add") }
+            // With nothing picked, the group's own episodes can still be arranged.
+            TextButton(onClick = { onAdd(picked) }) { Text("Next") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
