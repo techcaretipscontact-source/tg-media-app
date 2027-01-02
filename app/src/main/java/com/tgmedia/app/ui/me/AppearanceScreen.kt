@@ -1,5 +1,17 @@
 package com.tgmedia.app.ui.me
 
+import android.os.Build
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import com.tgmedia.app.ui.components.BounceSlider
+import com.tgmedia.app.ui.components.GlassCard
+import com.tgmedia.app.ui.components.SwitchRow
+import com.tgmedia.app.ui.components.glassGloss
+import com.tgmedia.app.ui.components.plainClickable
+import com.tgmedia.app.ui.theme.BOUNCE_NAMES
+import com.tgmedia.app.ui.theme.CornerStyle
+import com.tgmedia.app.ui.theme.Texture
+import com.tgmedia.app.ui.theme.ThemeSettings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,7 +74,31 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         ScreenTopBar(title = "Appearance", onBack = onBack)
         Spacer(Modifier.height(14.dp))
 
+        val glass = settings.surface == SurfaceMode.Glass
+        val newPhone = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        val liquidReason = when {
+            !glass -> "Needs Glass surface."
+            settings.lite -> "Turn off Lite mode to use this."
+            !newPhone -> "Thicker edges on cards. The bending lens needs Android 13+."
+            else -> "Thicker glass edges and a bending lens."
+        }
+
+        LivePreview()
+        Spacer(Modifier.height(10.dp))
+
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            SettingCard {
+                Column {
+                    Title("Quick style")
+                    // -1 when the settings match none of the ready-made styles.
+                    val preset = PRESETS.indexOfFirst { it.apply(settings) == settings }
+                    SegmentedControl(
+                        options = PRESETS.map { it.name },
+                        selectedIndex = preset,
+                        onSelect = { i -> ThemeStore.update { PRESETS[i].apply(it) } }
+                    )
+                }
+            }
             SettingCard {
                 Column {
                     Text("Mode", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -104,7 +140,74 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     )
                 }
             }
+            SettingCard(enabled = glass) {
+                Column {
+                    Title("Texture")
+                    SegmentedControl(
+                        options = listOf("Realistic", "Natural", "Soft"),
+                        selectedIndex = settings.texture.ordinal,
+                        enabled = glass,
+                        onSelect = { i -> ThemeStore.update { it.copy(texture = Texture.values()[i]) } }
+                    )
+                    if (!glass) Note("Needs Glass surface.")
+                }
+            }
+            SettingCard {
+                Column {
+                    Title("Corner radius")
+                    SegmentedControl(
+                        options = listOf("Sharp", "Medium", "Round"),
+                        selectedIndex = settings.corner.ordinal,
+                        onSelect = { i -> ThemeStore.update { it.copy(corner = CornerStyle.values()[i]) } }
+                    )
+                }
+            }
+            val canLiquid = glass && !settings.lite
+            SettingCard(enabled = canLiquid) {
+                SwitchRow(
+                    title = "Liquid glass",
+                    subtitle = liquidReason,
+                    checked = settings.liquid && canLiquid,
+                    enabled = canLiquid,
+                    onChange = { v -> ThemeStore.update { it.copy(liquid = v) } }
+                )
+            }
+            SettingCard(enabled = glass) {
+                SwitchRow(
+                    title = "Lite mode (no blur)",
+                    subtitle = if (glass) "Saves battery by simplifying glass." else "Needs Glass surface.",
+                    checked = settings.lite,
+                    enabled = glass,
+                    onChange = { v -> ThemeStore.update { it.copy(lite = v) } }
+                )
+            }
+            SettingCard {
+                Column {
+                    SwitchRow(
+                        title = "Bounce",
+                        subtitle = "Springy press and wobble animations.",
+                        checked = settings.bounce,
+                        onChange = { v -> ThemeStore.update { it.copy(bounce = v) } }
+                    )
+                    if (settings.bounce) {
+                        Note("Strength: " + BOUNCE_NAMES[settings.bounceLevel.coerceIn(0, 5)])
+                        BounceSlider(
+                            level = settings.bounceLevel,
+                            onChange = { v -> ThemeStore.update { it.copy(bounceLevel = v) } }
+                        )
+                    }
+                }
+            }
+            SettingCard {
+                Box(
+                    modifier = Modifier.fillMaxWidth().plainClickable { ThemeStore.update { ThemeSettings() } },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Reset to default", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
+            }
         }
+
         Spacer(Modifier.height(24.dp))
     }
 
@@ -117,6 +220,63 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 showPicker = false
             }
         )
+    }
+}
+
+private class Preset(val name: String, val apply: (ThemeSettings) -> ThemeSettings)
+
+private val PRESETS = listOf(
+    Preset("Clear") { it.copy(surface = SurfaceMode.Glass, texture = Texture.Realistic, liquid = true, lite = false) },
+    Preset("Balanced") { it.copy(surface = SurfaceMode.Glass, texture = Texture.Natural, liquid = true, lite = false) },
+    Preset("Performance") {
+        it.copy(surface = SurfaceMode.Solid, texture = Texture.Soft, liquid = false, lite = true, bounce = false)
+    }
+)
+
+@Composable
+private fun Title(text: String) {
+    Column {
+        Text(text, color = LocalAppLook.current.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun Note(text: String) {
+    Text(text, color = LocalAppLook.current.textSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+}
+
+/** A small sample that follows every setting on this page. */
+@Composable
+private fun LivePreview() {
+    val look = LocalAppLook.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(look.radius))
+            .background(
+                Brush.linearGradient(
+                    listOf(look.accent.copy(alpha = 0.55f), look.bg, Color(0xFFC82B52).copy(alpha = 0.45f))
+                )
+            )
+            .padding(18.dp)
+    ) {
+        GlassCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text("Live preview", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("This card follows your settings.", color = look.textSecondary, fontSize = 12.sp)
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(look.accent)
+                        .glassGloss(999.dp)
+                        .padding(horizontal = 18.dp, vertical = 8.dp)
+                ) {
+                    Text("Play", color = look.onAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }
 
