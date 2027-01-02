@@ -566,7 +566,10 @@ class MainActivity : ComponentActivity() {
                                             )
                                             is Screen.Stream -> {
                                                 // Snapshot: searching or refreshing must not change what is playing.
-                                                val items = remember { ChannelRepository.videoItems() }
+                                                val items = remember {
+                                                    val queue = if (active.backTo == Screen.Search) com.tgmedia.app.ui.search.SearchQueue.items else emptyList()
+                                                    queue.ifEmpty { ChannelRepository.videoItems() }
+                                                }
                                                 val startIndex = items.indexOfFirst { it.videoFileId == active.startFileId }.coerceAtLeast(0)
                                                 StreamingPlayerScreen(
                                                     items = items,
