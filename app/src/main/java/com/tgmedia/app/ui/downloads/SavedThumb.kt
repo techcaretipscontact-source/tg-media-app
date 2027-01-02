@@ -33,12 +33,15 @@ import com.tgmedia.app.ui.components.TelegramImageLoader
 
 /** The picture of one saved episode, read only from that episode's own file. */
 @Composable
-fun SavedThumb(entry: DownloadEntry?, watched: Float? = null) {
+fun SavedThumb(entry: DownloadEntry?, watched: Float? = null, large: Boolean = false) {
+    // Large is used for saved groups and their episodes.
+    val width = if (large) 112.dp else 64.dp
+    val height = if (large) 63.dp else 48.dp
     val path = entry?.let { DownloadThumbs.ownPath(it) }
     var bitmap by remember(path) { mutableStateOf(path?.let { TelegramImageLoader.cached(it) }) }
     LaunchedEffect(path) {
         if (path != null && bitmap == null) {
-            bitmap = TelegramImageLoader.decodeLocalFile(path, 240)?.also { TelegramImageLoader.cachePut(path, it) }
+            bitmap = TelegramImageLoader.decodeLocalFile(path, 360)?.also { TelegramImageLoader.cachePut(path, it) }
         }
     }
     val look = LocalAppLook.current
@@ -47,7 +50,7 @@ fun SavedThumb(entry: DownloadEntry?, watched: Float? = null) {
     Column {
         Box(
             modifier = Modifier
-                .size(width = 64.dp, height = 48.dp)
+                .size(width = width, height = height)
                 .alpha(if (watched == 1f) 0.65f else 1f)
                 .clip(RoundedCornerShape(look.scaled(corner)))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -66,7 +69,7 @@ fun SavedThumb(entry: DownloadEntry?, watched: Float? = null) {
             // The empty track shows only once the video has been started.
             Box(
                 modifier = Modifier
-                    .size(width = 64.dp, height = 3.dp)
+                    .size(width = width, height = 3.dp)
                     .background(if (watched > 0f) look.text.copy(alpha = 0.18f) else Color.Transparent)
             ) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(watched).background(look.accent))
