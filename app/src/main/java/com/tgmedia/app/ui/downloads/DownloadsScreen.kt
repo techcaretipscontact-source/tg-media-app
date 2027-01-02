@@ -1,5 +1,7 @@
 package com.tgmedia.app.ui.downloads
 
+import com.tgmedia.app.ui.components.EmptyState
+import androidx.compose.material.icons.filled.Download
 import com.tgmedia.app.ui.components.LocalBarSpace
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Checkbox
@@ -74,7 +76,7 @@ private class DoneGroup(val key: String, val title: String, val items: List<Down
 
 /** Download tab: storage, running downloads with Pause/Start/Cancel, and the finished groups. */
 @Composable
-fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier) {
+fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier, onBrowse: () -> Unit = {}) {
     val look = LocalAppLook.current
     val entries by DownloadManager.entries.collectAsState()
     val series by SeriesRepository.series.collectAsState()
@@ -188,14 +190,14 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
                             Text(
                                 "Storage",
                                 color = look.text,
-                                fontSize = 15.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
                                 formatBytes(used) + " of " + formatBytes(total) + " used",
                                 color = look.textSecondary,
-                                fontSize = 13.sp
+                                fontSize = 14.sp
                             )
                         }
                         Spacer(Modifier.height(10.dp))
@@ -264,11 +266,11 @@ fun DownloadsScreen(onOpenGroup: (String) -> Unit, modifier: Modifier = Modifier
             }
             if (groups.isEmpty()) {
                 item(key = "empty") {
-                    Text(
-                        "Nothing downloaded yet. Use Save offline on an episode and it will show up here.",
-                        color = look.textSecondary,
-                        fontSize = 13.sp,
-                        textAlign = TextAlign.Start
+                    EmptyState(
+                        icon = Icons.Filled.Download,
+                        message = "Nothing downloaded yet. Tap Download on an episode and it will show up here.",
+                        action = "Browse videos",
+                        onAction = onBrowse
                     )
                 }
             }
@@ -375,7 +377,7 @@ private fun Heading(text: String) {
     Text(
         text,
         color = look.text,
-        fontSize = 17.sp,
+        fontSize = 16.sp,
         fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(top = 6.dp)
     )
@@ -502,7 +504,7 @@ private fun ActiveCard(entry: DownloadEntry, onRequestCancel: () -> Unit) {
                         Text(
                             formatBytes(entry.downloadedBytes) + " of " + formatBytes(entry.sizeBytes),
                             color = look.textSecondary,
-                            fontSize = 11.sp
+                            fontSize = 12.sp
                         )
                     }
                 }
@@ -557,13 +559,13 @@ private fun DoneCard(
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        SavedThumb(first, large = true)
+        SavedThumb(first)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 group.title,
                 color = look.text,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
