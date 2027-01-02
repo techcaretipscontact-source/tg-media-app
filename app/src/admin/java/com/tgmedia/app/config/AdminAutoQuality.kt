@@ -37,7 +37,7 @@ import org.json.JSONObject
 private const val NO_GROUP = ""
 private const val NEW_GROUP = "new"
 
-private class Sorted(val episodes: List<DraftEpisode>, val duplicates: List<Long>, val unread: Int)
+private class Sorted(val episodes: List<DraftEpisode>, val duplicates: List<Long>, val unread: List<String>)
 
 /** The episodes a saved group already has, with their qualities and numbers. */
 private fun episodesOf(group: SeriesGroup): List<DraftEpisode> = group.episodeIds.map { id ->
@@ -48,7 +48,7 @@ private fun episodesOf(group: SeriesGroup): List<DraftEpisode> = group.episodeId
 }
 
 /** Splits the picked videos by season and episode. A quality already present is a duplicate. */
-private fun sortPicked(videos: List<Video>, have: List<DraftEpisode>): Sorted {
+private fun sortPicked(videos: List<Video>, have: List<DraftEpisode>, sizes: Map<Long, Long>): Sorted {
     val out = ArrayList<DraftEpisode>()
     val duplicates = ArrayList<Long>()
     val readable = videos.filter { it.parsed?.episode != null }
@@ -56,11 +56,7 @@ private fun sortPicked(videos: List<Video>, have: List<DraftEpisode>): Sorted {
     for ((number, posts) in byNumber) {
         val before = have.firstOrNull { it.season == number.first && it.episode == number.second }
         val list = ArrayList(before?.qualities.orEmpty())
-        val ranked = posts.sortedWith(compareBy<Video>({ it.parsed?.multiAudio != true }, { -it.id }))
-        for (post in ranked) {
-            val q = qualityOf(post)
-            if (list.any { it.height == q.height }) duplicates.add(post.id) else list.add(q)
-        }
+        duplicates.addAll(addQualities(list, posts, sizes))
         if (list.size == before?.qualities?.size) continue
         val main = before?.main
             ?: (list.firstOrNull { it.height == 720 } ?: list.maxByOrNull { it.height })!!.id
@@ -71,7 +67,7 @@ private fun sortPicked(videos: List<Video>, have: List<DraftEpisode>): Sorted {
             )
         )
     }
-    return Sorted(sortEpisodes(out), duplicates, videos.size - readable.size)
+    return Sorted(sortEpisodes(out), duplicates, videos.filter { it.parsed?.episode == null }.map { it.title })
 }
 
 /** Sorts the picked videos into episodes with qualities, shows the result, then saves. */
@@ -84,8 +80,11 @@ internal fun AutoQualityDialog(ids: List<Long>, onDismiss: () -> Unit) {
     var target by remember { mutableStateOf(NO_GROUP) }
     var name by remember { mutableStateOf("") }
 
+    var sizes by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
+
     LaunchedEffect(ids) {
         val all = loadAllVideos { message = "Reading videos... " + it }
+        sizes = all?.associate { it.id to it.size }.orEmpty()
         videos = all?.filter { it.id in ids }
         message = if (all == null) "Could not read the videos. Close and try again." else ""
         busy = false
@@ -94,7 +93,7 @@ internal fun AutoQualityDialog(ids: List<Long>, onDismiss: () -> Unit) {
     val groups = SeriesRepository.series.value
     val group = groups.firstOrNull { it.id == target }
     val have = group?.let { episodesOf(it) }.orEmpty()
-    val sorted = videos?.let { sortPicked(it, have) }
+    val sorted = videos?.let { sortPicked(it, have, sizes) }
 
     fun save() {
         val result = sorted ?: return
@@ -149,7 +148,10 @@ internal fun AutoQualityDialog(ids: List<Long>, onDismiss: () -> Unit) {
                         Text(ep.name() + " : " + ep.qualities.sortedBy { it.height }.joinToString { it.label })
                     }
                     if (sorted.duplicates.isNotEmpty()) Text("Duplicates to hide: " + sorted.duplicates.size)
-                    if (sorted.unread > 0) Text("No episode number: " + sorted.unread)
+                    if (sorted.unread.isNotEmpty()) {
+                        Text("No episode number: " + sorted.unread.size)
+                        sorted.unread.take(5).forEach { Text("- " + it, style = MaterialTheme.typography.bodySmall) }
+                    }
                     Text("Main group", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
                     Choice("No main group", target == NO_GROUP, !busy) { target = NO_GROUP }
                     Choice("New group", target == NEW_GROUP, !busy) { target = NEW_GROUP }
