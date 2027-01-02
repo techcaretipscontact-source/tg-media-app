@@ -1,5 +1,10 @@
 package com.tgmedia.app.ui.me
 
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import com.tgmedia.app.ui.components.LocalBarSpace
 import com.tgmedia.app.ui.components.glassSurface
 import android.os.Build
@@ -86,11 +91,29 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         LivePreview()
         Spacer(Modifier.height(10.dp))
 
+        val scroll = rememberScrollState()
         Column(
             modifier = Modifier
                 .weight(1f)
+                // Cards melt away under the preview instead of being cut off sharply.
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val fade = minOf(scroll.value.toFloat(), 24.dp.toPx())
+                    if (fade > 0f) {
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black),
+                                startY = 0f,
+                                endY = fade
+                            ),
+                            size = Size(size.width, fade),
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
+                }
                 .rubberBand()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(scroll),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             SettingCard {
