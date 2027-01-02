@@ -55,7 +55,7 @@ internal object AdminAi {
                 found.putAll(readBatch(key, model, batch))
                 delay(PAUSE_MS)
             }
-            val merged = videos.map { v -> found[v.id]?.let { Video(v.id, v.caption, v.height, it) } ?: v }
+            val merged = videos.map { v -> found[v.id]?.let { Video(v.id, v.caption, v.height, it, v.size, v.fileName) } ?: v }
 
             onStep("AI is comparing show names...")
             val names = sameNames(key, model, merged)
