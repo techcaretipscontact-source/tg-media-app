@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,9 +39,15 @@ import com.tgmedia.app.ui.theme.LocalAppLook
 
 /** Home with titles in their places and empty boxes instead of pictures. Every tap calls onTap. */
 @Composable
-fun CachedHomeList(home: CachedHome?, onTap: () -> Unit, modifier: Modifier = Modifier, topInset: Dp = 0.dp) {
+fun CachedHomeList(
+    home: CachedHome?,
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier,
+    topInset: Dp = 0.dp,
+    listState: LazyListState = rememberLazyListState()
+) {
     val look = LocalAppLook.current
-    LazyColumn(modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp)) {
+    LazyColumn(state = listState, modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp)) {
         item {
             val hero = home?.featured?.firstOrNull()
             Spacer(Modifier.height(topInset + HOME_HEADER_HEIGHT))
@@ -127,7 +135,7 @@ fun CachedHomeList(home: CachedHome?, onTap: () -> Unit, modifier: Modifier = Mo
                 }
             }
         }
-        listOf("New series" to home.series, "Movies" to home.movies, "FanDub" to home.fandubs)
+        listOf("Series" to home.series, "Movies" to home.movies, "FanDub" to home.fandubs)
             .forEach { (name, cards) ->
                 if (cards.isNotEmpty()) {
                     item { SectionTitle(name) }
