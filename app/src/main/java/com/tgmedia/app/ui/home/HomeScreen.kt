@@ -1,6 +1,9 @@
 package com.tgmedia.app.ui.home
 
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Brush
@@ -68,6 +71,9 @@ import com.tgmedia.app.ui.theme.LocalAppLook
 import com.tgmedia.app.ui.theme.ThemeMode
 
 private val CATEGORIES = listOf("All", "Series", "Movies", "FanDub")
+
+// How far the category row moves up on scroll. A small gap stays below Search and Refresh.
+private val CATEGORY_LIFT = 16.dp
 
 /**
  * Home. Everything on it is chosen by the admin:
@@ -246,9 +252,23 @@ fun HomeScreen(
         }
     }
 
+    // The category row follows the scroll up, and is back in its first place only at the very top.
+    // It stays down while the "Loading..." label needs that space.
+    val cachedListState = rememberLazyListState()
+    val activeList = if (showCached) cachedListState else listState
+    val maxLift by animateDpAsState(
+        if (online && percent != null) 0.dp else CATEGORY_LIFT,
+        label = "categoryLift"
+    )
+    val density = LocalDensity.current
+    fun liftPx(): Int {
+        val max = with(density) { maxLift.roundToPx() }
+        return if (activeList.firstVisibleItemIndex > 0) max else activeList.firstVisibleItemScrollOffset.coerceAtMost(max)
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         if (showCached) {
-            CachedHomeList(cached, blocked, Modifier.liquidBackdropSource(topBackdrop), topInset)
+            CachedHomeList(cached, blocked, Modifier.liquidBackdropSource(topBackdrop), topInset, cachedListState)
         } else when (val st = state) {
             is ChannelState.Idle, is ChannelState.Loading -> CenterBox {
                 CircularProgressIndicator()
@@ -318,7 +338,7 @@ fun HomeScreen(
                         }
                     }
                     if (showNewSeries && newSeries.isNotEmpty()) {
-                        item(key = "seriesTitle") { SectionTitle("New series") }
+                        item(key = "seriesTitle") { SectionTitle("Series") }
                         item(key = "series") { PosterRow(newSeries, openGroup) }
                     }
                     if (showMovies && movies.isNotEmpty()) {
@@ -349,7 +369,12 @@ fun HomeScreen(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(topInset + HOME_HEADER_HEIGHT + 12.dp)
+                    // The band gets shorter together with the category row.
+                    .layout { measurable, constraints ->
+                        val height = (topInset + HOME_HEADER_HEIGHT + 12.dp).roundToPx() - liftPx()
+                        val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+                        layout(placeable.width, height) { placeable.place(0, 0) }
+                    }
                     .background(
                         Brush.verticalGradient(
                             0f to look.bg.copy(alpha = 0.94f * scrolled),
@@ -364,7 +389,9 @@ fun HomeScreen(
             CategoryRow(
                 CATEGORIES,
                 category,
-                Modifier.align(Alignment.TopCenter).padding(top = topInset + CATEGORY_BAR_TOP),
+                Modifier.align(Alignment.TopCenter)
+                    .padding(top = topInset + CATEGORY_BAR_TOP)
+                    .offset { IntOffset(0, -liftPx()) },
                 color = look.text
             ) {
                 // Without internet the saved page cannot be filtered.
