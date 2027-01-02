@@ -50,6 +50,7 @@ import com.tgmedia.app.ui.components.pressable
 import com.tgmedia.app.ui.components.pressableCard
 import com.tgmedia.app.ui.components.rubberBand
 import com.tgmedia.app.config.AdminGroupBar
+import com.tgmedia.app.config.DeletedTab
 import com.tgmedia.app.config.AdminGroupButton
 import com.tgmedia.app.config.ConfigRepository
 import com.tgmedia.app.config.MediaOverride
@@ -146,6 +147,7 @@ fun ChannelScreen(
                 is ChannelState.Ready -> when (tab) {
                     1 -> QualityTab(s.query, series, onPlayVideo)
                     2 -> MainGroupTab(s.query, series, onOpenSeries)
+                    3 -> DeletedTab(s.query)
                     else -> ReadyList(s, series, tab == 0, onPlayVideo, onSaveOffline, onOpenSeries)
                 }
             }
