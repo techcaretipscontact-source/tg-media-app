@@ -130,7 +130,7 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             }
             SettingCard {
                 Column {
-                    Text("Mode", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("Mode", color = look.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(10.dp))
                     SegmentedControl(
                         options = listOf("Light", "Dark", "AMOLED"),
@@ -141,7 +141,7 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             }
             SettingCard {
                 Column {
-                    Text("Accent color", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("Accent color", color = look.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -160,7 +160,7 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             }
             SettingCard {
                 Column {
-                    Text("Surface", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("Surface", color = look.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(10.dp))
                     SegmentedControl(
                         options = listOf("Glass", "Solid"),
@@ -232,7 +232,7 @@ fun AppearanceScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     modifier = Modifier.fillMaxWidth().plainClickable { ThemeStore.update { ThemeSettings() } },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Reset to default", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text("Reset to default", color = look.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
             }
             Spacer(Modifier.height(24.dp + LocalBarSpace.current))
@@ -264,7 +264,7 @@ private val PRESETS = listOf(
 @Composable
 private fun Title(text: String) {
     Column {
-        Text(text, color = LocalAppLook.current.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(text, color = LocalAppLook.current.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(10.dp))
     }
 }
@@ -296,7 +296,7 @@ private fun LivePreview() {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Live preview", color = look.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("Live preview", color = look.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
@@ -304,7 +304,7 @@ private fun LivePreview() {
                         .glassGloss(999.dp)
                         .padding(horizontal = 16.dp, vertical = 7.dp)
                 ) {
-                    Text("Play", color = look.onAccent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("Play", color = look.onAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
