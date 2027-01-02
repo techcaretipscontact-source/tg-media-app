@@ -81,7 +81,8 @@ private data class EpisodeRow(
     val quality: String?,
     val item: MediaItem,
     val label: String,
-    val status: RowStatus
+    val status: RowStatus,
+    val season: Int?
 )
 
 /**
@@ -165,6 +166,9 @@ fun DownloadSheet(
     val context = LocalContext.current
     var pickedHeight by remember { mutableStateOf(QualityStore.preferredHeight(context)) }
 
+    // null means All Seasons.
+    var pickedSeason by remember(episodeIds) { mutableStateOf<Int?>(null) }
+
     Column(modifier = modifier.background(look.bg)) {
         val loaded = episodes
         if (loaded == null) {
@@ -231,7 +235,8 @@ fun DownloadSheet(
                 else -> RowStatus.Selectable
             }
             val label = badges[id]?.label() ?: main.number?.label() ?: "EP $number"
-            EpisodeRow(id = id, name = main.caption, quality = variant?.label, item = item, label = label, status = status)
+            EpisodeRow(id = id, name = main.caption, quality = variant?.label, item = item, label = label, status = status,
+                season = badges[id]?.season ?: main.number?.season)
         }
 
         val totalRange = rangeLabel(allNumbers)
@@ -239,7 +244,11 @@ fun DownloadSheet(
         val selectedRows = rows.filter { it.status == RowStatus.Selectable && selected[it.id] == true }
         val selectedSize = selectedRows.sumOf { it.item.sizeBytes }
 
-        val selectableRows = rows.filter { it.status == RowStatus.Selectable }
+        val seasons = rows.mapNotNull { it.season }.distinct().sorted()
+        val season = pickedSeason?.takeIf { it in seasons }
+        val shownRows = if (season == null) rows else rows.filter { it.season == season }
+        // Select All works on the shown season; ticks in other seasons stay.
+        val selectableRows = shownRows.filter { it.status == RowStatus.Selectable }
         val allSelected = selectableRows.isNotEmpty() &&
             selectableRows.all { selected[it.id] == true }
 
@@ -271,6 +280,22 @@ fun DownloadSheet(
             }
             HorizontalDivider(color = look.text.copy(alpha = 0.08f), modifier = Modifier.padding(top = 8.dp))
 
+            if (seasons.size >= 2) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { pickedSeason = null }) {
+                        Text(if (season == null) "✓ All Seasons" else "All Seasons")
+                    }
+                    seasons.forEach { s ->
+                        TextButton(onClick = { pickedSeason = s }) {
+                            Text(if (season == s) "✓ Season $s" else "Season $s")
+                        }
+                    }
+                }
+            }
+
             if (choices.size > 1) {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
@@ -289,7 +314,7 @@ fun DownloadSheet(
             }
 
             LazyColumn(modifier = Modifier.weight(1f)) {
-                items(rows, key = { it.id }) { row ->
+                items(shownRows, key = { it.id }) { row ->
                     EpisodeRowView(
                         row = row,
                         checked = selected[row.id] == true,
