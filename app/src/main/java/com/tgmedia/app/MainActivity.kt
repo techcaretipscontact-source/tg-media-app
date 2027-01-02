@@ -1,5 +1,7 @@
 package com.tgmedia.app
 
+import androidx.compose.runtime.CompositionLocalProvider
+import com.tgmedia.app.ui.components.LocalLiquidBackdrop
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.SizeTransform
@@ -541,6 +543,7 @@ class MainActivity : ComponentActivity() {
                                             .background(look.bg)
                                             .padding(top = topInset)
                                     }
+                                    CompositionLocalProvider(LocalLiquidBackdrop provides backdrop) {
                                     Box(modifier = place.zIndex(2f)) {
                                         when (active) {
                                             is Screen.Watch -> WatchScreen(
@@ -590,6 +593,7 @@ class MainActivity : ComponentActivity() {
                                             )
                                             else -> Unit
                                         }
+                                    }
                                     }
                                 }
                             }
